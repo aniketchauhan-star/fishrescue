@@ -1,0 +1,5 @@
+# macOS / Windows / editor cruft
+__MACOSX/
+.DS_Store
+Thumbs.db
+node_modules/
