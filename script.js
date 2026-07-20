@@ -125,7 +125,7 @@ function makeMedia(page) {
     });
     // When THIS page's video FULLY finishes:
     //  • pond page → start the interactive pond mini-game (image 1 + hand on pond 1);
-    //  • otherwise → wait 5s, then show the "turn the page" tutorial (hand swipe +
+    //  • otherwise → show the "turn the page" tutorial RIGHT AWAY (hand swipe +
     //    ghost page-flip + arrow blink). The tutorial fires ONCE per page arrival
     //    (armBlink) and any tap/flip cancels it. Both are skipped on the last page.
     media.addEventListener("ended", function () {
@@ -134,11 +134,11 @@ function makeMedia(page) {
       if (page.game === "ponds") { startPondGame(); return; }             // pond game instead of the flip tutorial
       if (!armBlink) return;                     // already cued for this visit
       armBlink = false;                          // one tutorial per page arrival
-      // schedule the hand-nudge tutorial 5s after the video ends (then it repeats
+      // show the hand-nudge tutorial the moment the video ends (then it repeats
       // while idle, and stops on any interaction)
       clearTimeout(idleHintTimer);
       clearTimeout(nudgeHideTimer);
-      idleHintTimer = setTimeout(triggerHint, 5000);
+      idleHintTimer = setTimeout(triggerHint, 0);
     });
   } else {
     media.decoding = "async";
