@@ -125,20 +125,22 @@ function makeMedia(page) {
     });
     // When THIS page's video FULLY finishes:
     //  • pond page → start the interactive pond mini-game (image 1 + hand on pond 1);
-    //  • otherwise → show the "turn the page" tutorial RIGHT AWAY (hand swipe +
-    //    ghost page-flip + arrow blink). The tutorial fires ONCE per page arrival
-    //    (armBlink) and any tap/flip cancels it. Both are skipped on the last page.
+    //  • otherwise → wait 5s, then show the "turn the page" tutorial (hand swipe +
+    //    ghost page-flip + arrow blink). The tutorial NEVER shows while the video is
+    //    still playing (canShowHint() blocks it) — only 5s after it ends. It fires
+    //    ONCE per page arrival (armBlink) and any tap/flip cancels it. Skipped on the
+    //    last page.
     media.addEventListener("ended", function () {
       if (!opened || !ready || lbdFullscreen || flipped >= totalPages - 1) return;
       if (!leaves[flipped] || !leaves[flipped].contains(media)) return;   // only the current page
       if (page.game === "ponds") { startPondGame(); return; }             // pond game instead of the flip tutorial
       if (!armBlink) return;                     // already cued for this visit
       armBlink = false;                          // one tutorial per page arrival
-      // show the hand-nudge tutorial the moment the video ends (then it repeats
+      // schedule the hand-nudge tutorial 5s AFTER the video ends (then it repeats
       // while idle, and stops on any interaction)
       clearTimeout(idleHintTimer);
       clearTimeout(nudgeHideTimer);
-      idleHintTimer = setTimeout(triggerHint, 0);
+      idleHintTimer = setTimeout(triggerHint, 5000);
     });
   } else {
     media.decoding = "async";
@@ -1239,6 +1241,11 @@ let peeking = false;
 let peekTimers = [];
 
 function canShowHint() {
+  // Never nudge WHILE the page's video is still playing — the flip tutorial only
+  // belongs AFTER the video ends. A video that errored (v.error) counts as "done"
+  // so a failed clip doesn't lock the hint out forever.
+  const v = currentVideo();
+  if (v && !v.ended && !v.error) return false;
   return opened && ready && !animating && !lbdFullscreen &&
          flipped < totalPages - 1 && !isLbdPage(flipped) && !document.hidden &&
          !pondActive();                        // the pond game runs its own hand — no flip hint there
