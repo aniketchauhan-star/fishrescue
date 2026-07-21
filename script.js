@@ -57,17 +57,18 @@ const pages = [
   { type: "video", src: "assets/page-01.mp4" },  // 1 — opening video
   { type: "video", src: "assets/page-02.mp4", game: "ponds" },  // 2 — interactive ponds after the video
   { type: "video", src: "assets/page-03.mp4" },  // 3
-  { type: "video", src: "assets/page-05.mp4" },  // 4
-  { type: "video", src: "assets/page-06.mp4" },  // 5
-  // Fish Mix-Up game — after page 5. Straight to full screen; auto-advances when done.
+  { type: "video", src: "assets/page-04.mp4" },  // 4
+  { type: "video", src: "assets/page-05.mp4" },  // 5
+  { type: "video", src: "assets/page-06.mp4" },  // 6
+  // Fish Mix-Up game — after page 6. Straight to full screen; auto-advances when done.
   { type: "lbd", src: "fish%20rescue%20game%20(2)/fish%20rescue%20game/index.html", poster: "fish%20rescue%20game%20(2)/fish%20rescue%20game/assets/bg.webp" },
-  { type: "video", src: "assets/page-07.mp4" },  // 6
-  { type: "video", src: "assets/page-08.mp4" },  // 7
-  // LBD 2 game — after page 7. Comes STRAIGHT to full screen (never shown inside the
+  { type: "video", src: "assets/page-07.mp4" },  // 7
+  { type: "video", src: "assets/page-08.mp4" },  // 8
+  // LBD 2 game — after page 8. Comes STRAIGHT to full screen (never shown inside the
   // little flipbook page); auto-advances when finished; replays when you return.
   { type: "lbd", src: "LBD%202/FishResue2/index.html", poster: "LBD%202/FishResue2/assets/PRE-LBD-2.jpg" },
-  { type: "video", src: "assets/page-09.mp4" },  // 8
-  { type: "video", src: "assets/page-10.mp4" },  // 9
+  { type: "video", src: "assets/page-09.mp4" },  // 9
+  { type: "video", src: "assets/page-10.mp4" },  // 10
   { type: "end" },                                // THE END page (cream) + Replay
 ];
 
@@ -374,9 +375,13 @@ function pondPlayVoice(src, onEnd) {
   const p = pondVoice.play();
   if (p && p.catch) p.catch(function () { finish(); });   // if it can't play, don't stall the game
 }
-function pondPlayTing() {
+function pondPlayTing(onEnd) {
   const a = new Audio(encodeURI("sfx/ting.mp3"));
-  const p = a.play(); if (p && p.catch) p.catch(function () {});
+  let done = false;
+  const finish = function () { if (done) return; done = true; if (onEnd) onEnd(); };
+  if (onEnd) a.addEventListener("ended", finish, { once: true });
+  const p = a.play();
+  if (p && p.catch) p.catch(function () { finish(); });   // can't play → don't stall the voice
 }
 // A pond was tapped.
 function onPondClick(i) {
@@ -385,9 +390,10 @@ function onPondClick(i) {
   if (i !== pondActiveIdx) return;                 // only the highlighted pond responds
   pondHits.forEach(function (b) { b.classList.remove("active"); });   // lock while the voice plays
   pondHand.classList.remove("show");               // hide the hand while the voice plays
-  pondImg.src = "assets/" + (i + 2) + ".png";      // NEW image + sound TOGETHER on tap (pink → 2.png, etc.)
+  pondImg.src = "assets/" + (i + 2) + ".png";      // NEW image on tap (pink → 2.png, etc.)
   const last = (i === POND_POS.length - 1);
-  pondPlayVoice(POND_VOICES[i], function () {       // image stays the same; when the voice ENDS...
+  pondPlayTing(function () {                        // tap "ting" plays FIRST...
+   pondPlayVoice(POND_VOICES[i], function () {      // ...THEN the colour voice-over; when it ENDS...
     if (last) {
       pondDone = true;                             // finished: no hand; further taps play "ting"
       pondHits.forEach(function (b) { b.classList.add("active"); });
@@ -399,6 +405,7 @@ function onPondClick(i) {
       pondActiveIdx = i + 1;
       pondPointAt(i + 1);                           // ...the hand moves to the next pond
     }
+   });
   });
 }
 
