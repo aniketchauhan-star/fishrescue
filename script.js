@@ -61,12 +61,12 @@ const pages = [
   { type: "video", src: "assets/page-05.mp4" },  // 5
   { type: "video", src: "assets/page-06.mp4" },  // 6
   // Fish Mix-Up game — after page 6. Straight to full screen; auto-advances when done.
-  { type: "lbd", src: "fish%20rescue%20game%20(2)/fish%20rescue%20game/index.html", poster: "fish%20rescue%20game%20(2)/fish%20rescue%20game/assets/bg.webp" },
+  { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/bg.webp" },
   { type: "video", src: "assets/page-07.mp4" },  // 7
   { type: "video", src: "assets/page-08.mp4" },  // 8
   // LBD 2 game — after page 8. Comes STRAIGHT to full screen (never shown inside the
   // little flipbook page); auto-advances when finished; replays when you return.
-  { type: "lbd", src: "LBD%202/FishResue2/index.html", poster: "LBD%202/FishResue2/assets/PRE-LBD-2.jpg" },
+  { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/bg.webp" },
   { type: "video", src: "assets/page-09.mp4" },  // 9
   { type: "video", src: "assets/page-10.mp4" },  // 10
   { type: "end" },                                // THE END page (cream) + Replay

@@ -1,0 +1,11 @@
+node_modules/
+.sixth/
+
+# macOS system files
+.DS_Store
+
+# Scratch / experiment files
+_*.js
+_*.png
+_*.html
+_bubble_test.*
