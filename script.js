@@ -47,12 +47,13 @@ const pages = [
   { type: "video", src: "assets/page-04.webm" },  // 4
   { type: "video", src: "assets/page-05.webm" },  // 5
   { type: "video", src: "assets/page-06.webm" },  // 6
-  // Fish Mix-Up game — after page 6. Straight to full screen; auto-advances when done.
+  // Fish Mix-Up game — after page 6. Its title screen shows INSIDE the page;
+  // tapping the game's Play expands it to fullscreen; auto-advances when done.
   { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/bg.webp" },
   { type: "video", src: "assets/page-07.webm" },  // 7
   { type: "video", src: "assets/page-08.webm" },  // 8
-  // LBD 2 game — after page 8. Comes STRAIGHT to full screen (never shown inside the
-  // little flipbook page); auto-advances when finished; replays when you return.
+  // LBD 2 game — after page 8. Title screen INSIDE the page; "Let's Go" expands
+  // it to fullscreen; auto-advances when finished; replays fresh when you return.
   { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/bg.webp" },
   { type: "video", src: "assets/page-09.webm" },  // 9
   { type: "video", src: "assets/page-10.webm" },  // 10
@@ -408,36 +409,38 @@ function positionLbdStage() {
   lbdStage.style.height = r.height + "px";
 }
 let lbdAnimTimer = null;
-// instant=true → SNAP to/from full screen with no box-morph (so the game is never
-// shown at the little page size — it just fills the screen). Used on arrival.
-function setLbdFullscreen(on, instant) {
+// Smoothly box-morph the overlay between the page rectangle and true fullscreen
+// (0.4s transition via .lbd-anim). Expanding: the game's own start button was
+// tapped. Shrinking: the game completed — it settles back into the book page.
+function setLbdFullscreen(on) {
   if (!lbdStage) return;
   lbdFullscreen = on;
-  if (instant) {
-    lbdStage.classList.remove("lbd-anim");   // no morph — snap straight to full screen
-  } else {
-    positionLbdStage();                      // make the inline page-rect geometry current
-    lbdStage.classList.add("lbd-anim");      // turn the box-morph transition ON for this toggle
-    void lbdStage.offsetWidth;               // commit, so the class change below animates from here
-  }
+  positionLbdStage();                        // make the inline page-rect geometry current
+  lbdStage.classList.add("lbd-anim");        // turn the box-morph transition ON for this toggle
+  void lbdStage.offsetWidth;                 // commit, so the class change below animates from here
   lbdStage.classList.toggle("fullscreen", on);   // expand to / shrink from full screen
   document.body.classList.toggle("lbd-fullscreen", on);
   clearTimeout(lbdAnimTimer);
-  if (!instant) lbdAnimTimer = setTimeout(function () { lbdStage.classList.remove("lbd-anim"); }, 460);
+  lbdAnimTimer = setTimeout(function () { lbdStage.classList.remove("lbd-anim"); }, 460);
 }
 // Show the overlay + LOAD the game ONLY once we've fully landed on an LBD page,
 // and UNLOAD it the moment we leave (so returning replays it fresh). The game is
 // never loaded on approach: it autoplays its voice-over / music as soon as it
-// loads, so loading early would leak game audio onto the previous page. On arrival
-// the overlay goes FULL SCREEN (the game fills the screen when you flip to it).
+// loads, so loading early would leak game audio onto the previous page.
+// ON ARRIVAL the overlay sits exactly over the PAGE RECTANGLE, so the game's
+// title screen reads as a page of the book (arrows/home stay usable — the
+// reader can flip past without playing). Tapping the game's own Play /
+// "Let's Go" posts lbd-start → the overlay smoothly EXPANDS to fullscreen
+// (see the message listener). On lbd-complete it shrinks back into the page
+// and the book auto-advances (exitLbd).
 function updateLbdOverlay() {
   if (!lbdStage) return;
   const onLbd = opened && ready && !animating && isLbdPage(flipped);
   if (onLbd) {
     ensureLbdLoaded();                    // load only now → sound starts when you REACH the page
+    if (!lbdFullscreen) positionLbdStage();   // park over the page rect BEFORE revealing (no 0×0 flash)
     lbdStage.classList.add("visible");
     lbdStage.setAttribute("aria-hidden", "false");
-    if (!lbdFullscreen) setLbdFullscreen(true, true);   // snap to full screen on arrival (never page-sized)
     lbdWasOn = true;
   } else if (!lbdFullscreen) {           // never hide mid-game (we can't leave while fullscreen)
     lbdStage.classList.remove("visible");
@@ -572,10 +575,15 @@ function swapVideosToBlobs() {
   const files    = (window.PRELOAD_MANIFEST && window.PRELOAD_MANIFEST.files) || [];
 
   let shown = 0;                             // monotonic displayed fraction (0..1)
+  let lastPaint = 0;                         // throttle DOM writes — chunks can arrive
+                                             // thousands of times/sec on fast pipes
   function setBar(frac) {
     frac = Math.max(shown, Math.min(1, frac));
     if (frac <= shown && frac < 1) return;
     shown = frac;
+    const now = Date.now();
+    if (frac < 1 && now - lastPaint < 80) return;   // ≤ ~12 DOM updates/sec
+    lastPaint = now;
     if (fillEl) fillEl.style.width = (frac * 100).toFixed(1) + "%";
     if (pctEl)  pctEl.textContent = "Loading… " + Math.round(frac * 100) + "%";
     if (loaderEl) loaderEl.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
@@ -646,14 +654,18 @@ function swapVideosToBlobs() {
         // Refine this file's weight with the server's real Content-Length.
         const len = parseInt(r.headers.get("Content-Length"), 10);
         const size = (isFinite(len) && len > 0) ? len : (f.s || 0);
-        if (!r.body || !r.body.getReader) return r.blob();   // no streaming support
+        // Only flipbook video/audio needs its bytes KEPT (for blob: URLs).
+        // Everything else is counted and discarded — the HTTP cache still
+        // stores the body, and we never hold 20+ MB of game files in JS.
+        const keep = f.g === "fb" && (f.t === "video" || f.t === "audio");
+        if (!r.body || !r.body.getReader) return keep ? r.blob() : r.arrayBuffer().then(function () { return null; });
         const reader = r.body.getReader();
         const chunks = [];
         let received = 0;
         return (function step() {
           return reader.read().then(function (res) {
-            if (res.done) return new Blob(chunks);
-            chunks.push(res.value);
+            if (res.done) return keep ? new Blob(chunks) : null;
+            if (keep) chunks.push(res.value);
             received += res.value.length;
             got[i] = Math.min(received, size || received);   // byte-accurate progress
             report();
@@ -758,8 +770,9 @@ function playVideoNow(v) {
    refreshMedia watchdog. Internal guards make it idempotent, so multiple
    paths firing is harmless. */
 function pageMediaReveal(page) {
-  if (!opened || !ready || lbdFullscreen || flipped >= totalPages - 1) return;
   if (page !== pages[flipped]) return;                        // stale — page changed
+  unlockPageGate();                          // the page's video is over (or failed) → NEXT may work
+  if (!opened || !ready || lbdFullscreen || flipped >= totalPages - 1) return;
   if (page.game === "ponds") {
     if (pondEl && pondEl.classList.contains("show")) return;  // already revealed (don't reset mid-game)
     startPondGame();
@@ -830,7 +843,13 @@ function primeVideo(i) {
 
 function refreshMedia() {
   const idx = flipped;                         // the front-most page right now
-  if (idx !== lastMediaIdx) { lastMediaIdx = idx; armBlink = true; }   // arm the video-end blink once per page
+  if (idx !== lastMediaIdx) {                  // NEW page arrival (incl. revisits)
+    lastMediaIdx = idx;
+    armBlink = true;                           // arm the video-end blink once per page
+    // Video pages re-lock NEXT until their video finishes (see pageGateLocked).
+    pageGateLocked = !!(pages[idx] && pages[idx].type === "video");
+    updateProgress();
+  }
   pondReset();                                 // clean the pond mini-game on every page change
   // Left the page a delayed video was counting down on? Cancel that countdown.
   if (mediaDelayTimer && mediaDelayIdx !== idx) {
@@ -893,6 +912,7 @@ function turnLeaf(leaf) {                 // shared flip visuals + timing
 function goNext() {
   if (!opened || !ready || animating) return;   // wait until the cover has fully opened
   if (lbdFullscreen) return;                     // game is fullscreen mid-play (keyboard would flip the book underneath it)
+  if (pageGateLocked) return;                    // this page's video hasn't finished yet (buttons, keys, everything waits)
   if (flipped >= totalPages - 1) return;         // already on the LAST page (THE END)
   animating = true;
   const leaf = leaves[flipped];                  // the page to turn
@@ -909,14 +929,25 @@ function goPrev() {
 }
 
 /* ---- Nav state (page counter removed) ----------------------------------- */
+/* NEXT gate: on video pages, forward navigation is LOCKED until the page's
+   video finishes. Re-armed on every page arrival (refreshMedia). Unlocked by
+   pageMediaReveal — which fires from THREE paths ('ended', 'error', and the
+   duration+grace watchdog), so a broken/stalled video can never trap the
+   reader. Back and Home are never locked. */
+let pageGateLocked = false;
+function unlockPageGate() {
+  if (!pageGateLocked) return;
+  pageGateLocked = false;
+  updateProgress();                         // light the forward arrows back up
+}
 function updateProgress() {
   // HOME button appears as soon as the cover OPENS (not after the open finishes) —
   // hidden on the cover and on the last page (THE END, which has its own Replay).
   if (homeBtn) homeBtn.classList.toggle("show", opened && flipped < totalPages - 1);
   prevBtn.disabled = flipped <= 0;
-  nextBtn.disabled = flipped >= totalPages - 1;
+  nextBtn.disabled = flipped >= totalPages - 1 || pageGateLocked;
   if (cornerPrev) cornerPrev.disabled = !ready || flipped <= 0;             // grey the back corner at page 1
-  if (cornerNext) cornerNext.disabled = !ready || flipped >= totalPages - 1; // grey forward on THE END page
+  if (cornerNext) cornerNext.disabled = !ready || flipped >= totalPages - 1 || pageGateLocked; // greyed until the video ends
 }
 
 /* ---- Fullscreen: go FULLSCREEN when the book opens (the Play tap is the user
@@ -1137,7 +1168,7 @@ if (homeBtn) homeBtn.addEventListener("click", function (e) { e.stopPropagation(
     const dx = e.clientX - startX, dy = e.clientY - startY;
     if (!decided) {
       if (Math.abs(dx) < DECIDE || Math.abs(dx) <= Math.abs(dy)) return;   // wait for a clear horizontal drag
-      if (dx < 0 && flipped < totalPages - 1) { dir = 1;  leaf = leaves[flipped]; }     // turn forward (stop at THE END page)
+      if (dx < 0 && flipped < totalPages - 1 && !pageGateLocked) { dir = 1;  leaf = leaves[flipped]; }  // forward (only once the video ended)
       else if (dx > 0 && flipped > 0)         { dir = -1; leaf = leaves[flipped - 1]; } // turn back
       else { dragging = false; return; }                  // nothing to turn that way
       decided = true;
