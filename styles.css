@@ -711,9 +711,9 @@
   .cover .back .name-line { border-bottom: 3px dotted rgba(255,255,255,0.7); min-width: 62%; margin-top: 4px; }
 
   /* PLAY button sitting on the cover — the custom artwork play button
-     (assets/play-button.png). Sits low-centre; tapping it opens the book.
+     (assets/play-button.webp). Sits low-centre; tapping it opens the book.
      Size is bumped a touch above the old disc so the gold ring lands at the
-     same visual diameter (the PNG carries a little bubble margin). */
+     same visual diameter (the artwork carries a little bubble margin). */
   .play-btn {
     position: absolute; left: 50%; top: 76%; transform: translate(-50%, -50%);
     z-index: 2;                                 /* above the full-bleed artwork */
@@ -906,6 +906,7 @@
   }
   /* While the game is full screen, get the book chrome out of the way. */
   body.lbd-fullscreen .corner-arrow,
+  body.lbd-fullscreen .home-btn,
   body.lbd-fullscreen .toolbar { display: none !important; }
 
   /* ---- Speech bubble (SVG) --------------------------------------------------
