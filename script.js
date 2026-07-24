@@ -300,7 +300,7 @@ function buildPondLayer(front) {
   g.className = "pond-game";
 
   const img = document.createElement("img");
-  img.className = "pond-img"; img.src = "assets/1.png"; img.alt = ""; img.draggable = false;
+  img.className = "pond-img"; img.src = "assets/1.webp"; img.alt = ""; img.draggable = false;
   img.addEventListener("dragstart", function (e) { e.preventDefault(); });
   g.appendChild(img);
 
@@ -326,7 +326,7 @@ let pondPreloaded = false;
 function pondPreload() {   // warm the later scene frames so each colour reveal swaps with no flash
   if (pondPreloaded) return;
   pondPreloaded = true;
-  for (let k = 2; k <= 5; k++) { const pre = new Image(); pre.src = "assets/" + k + ".png"; }
+  for (let k = 2; k <= 5; k++) { const pre = new Image(); pre.src = "assets/" + k + ".webp"; }
 }
 
 // true while the child is still playing the pond game on the current page
@@ -341,7 +341,7 @@ function pondReset() {
   if (!pondEl) return;
   pondStopVoice();
   pondDone = false; pondActiveIdx = -1;
-  pondImg.src = "assets/1.png";          // back to the first frame
+  pondImg.src = "assets/1.webp";         // back to the first frame
   pondHand.classList.remove("show");
   pondHits.forEach(function (b) { b.classList.remove("active"); });
   pondEl.classList.remove("show");
@@ -376,7 +376,7 @@ function pondPlayVoice(src, onEnd) {
   if (p && p.catch) p.catch(function () { finish(); });   // if it can't play, don't stall the game
 }
 function pondPlayTing(onEnd) {
-  const a = new Audio(encodeURI("sfx/ting.mp3"));
+  const a = new Audio(encodeURI("sfx/ting.ogg"));
   let done = false;
   const finish = function () { if (done) return; done = true; if (onEnd) onEnd(); };
   if (onEnd) a.addEventListener("ended", finish, { once: true });
@@ -390,7 +390,7 @@ function onPondClick(i) {
   if (i !== pondActiveIdx) return;                 // only the highlighted pond responds
   pondHits.forEach(function (b) { b.classList.remove("active"); });   // lock while the voice plays
   pondHand.classList.remove("show");               // hide the hand while the voice plays
-  pondImg.src = "assets/" + (i + 2) + ".png";      // NEW image on tap (pink → 2.png, etc.)
+  pondImg.src = "assets/" + (i + 2) + ".webp";     // NEW image on tap (pink → 2.webp, etc.)
   const last = (i === POND_POS.length - 1);
   pondPlayTing(function () {                        // tap "ting" plays FIRST...
    pondPlayVoice(POND_VOICES[i], function () {      // ...THEN the colour voice-over; when it ENDS...
@@ -526,12 +526,121 @@ function exitLbd() {
   }, 470);                                // just after the shrink transition (.4s)
 }
 // Listen for the game's messages (start → fullscreen, complete → advance).
+// The embed-bridge.js shipped inside each game posts the canonical
+// {source:"lbd", ...} payloads; the games' own built-in end-of-game messages
+// (GAME_COMPLETE from LBD 2, FISH_MIXUP_NEXT from LBD 1) are accepted as a
+// completion fallback so the book still advances even if the bridge is absent.
 window.addEventListener("message", function (e) {
+  // Only trust messages that come from our own game iframe.
+  if (lbdFrame && e.source && lbdFrame.contentWindow && e.source !== lbdFrame.contentWindow) return;
   const d = e && e.data;
-  if (!d || d.source !== "lbd") return;
-  if (d.type === "lbd-start") { lbdStarted = true; setLbdFullscreen(true); }
-  else if (d.type === "lbd-complete") { exitLbd(); }
+  if (!d) return;
+  const canonical = d.source === "lbd";
+  if (canonical && d.type === "lbd-start") { lbdStarted = true; setLbdFullscreen(true); }
+  else if ((canonical && d.type === "lbd-complete") ||
+           d.type === "GAME_COMPLETE" || d.type === "FISH_MIXUP_NEXT") {
+    exitLbd();
+  }
 });
+
+/* ============================================================================
+   BACKGROUND GAME PREFETCH — kill the game-page loading gap.
+   Both LBD games attempt audio autoplay the moment they boot (title VO /
+   background music ~0.5s after their load event) and the iframe carries
+   allow="autoplay" — so a live iframe warmed in the background would play
+   music over the story pages. Therefore we do NOT pre-boot the iframe.
+   Instead, once the flipbook's own 'load' event has fired and the browser is
+   idle (requestIdleCallback, setTimeout fallback for Safari), every file of
+   every game — its index.html, embed-bridge.js and the full embed-assets.json
+   manifest — is pulled into the HTTP cache with low-priority fetches, in
+   small slices (~3 images or 2 audio files per idle period) so they never
+   crowd out the current page's video stream. Landing on a game page then
+   boots the iframe entirely from cache: no network wait, no spinner.
+   Games are warmed in book order (LBD 1's page comes first).
+   ============================================================================ */
+(function () {
+  const gamePages = pages.filter(function (p) { return p.type === "lbd" && p.src; });
+  if (!gamePages.length || !window.fetch) return;
+
+  function idle(fn) {
+    if ("requestIdleCallback" in window) requestIdleCallback(fn, { timeout: 3000 });
+    else setTimeout(fn, 300);                       // Safari fallback
+  }
+  function prefetch(url) {
+    // Read the body to completion so the whole file is committed to HTTP cache.
+    return fetch(url, { credentials: "same-origin", priority: "low" })
+      .then(function (r) { return r.ok ? r.blob() : null; })
+      .catch(function () { return null; });
+  }
+
+  const queue = [];                                 // { url, kind:"image"|"audio" }
+  function enqueueGame(page, done) {
+    const base = page.src.slice(0, page.src.lastIndexOf("/") + 1);   // e.g. "LBD%201/"
+    // The game's shell files first, then its manifest of media paths.
+    Promise.all([prefetch(page.src), prefetch(base + "embed-bridge.js")])
+      .then(function () {
+        return fetch(base + "embed-assets.json", { credentials: "same-origin" })
+          .then(function (r) { return r.ok ? r.json() : null; });
+      })
+      .then(function (man) {
+        if (man) {
+          (man.images || []).forEach(function (u) { queue.push({ url: base + u, kind: "image" }); });
+          (man.audio  || []).forEach(function (u) { queue.push({ url: base + u, kind: "audio" }); });
+        }
+        done();
+      })
+      .catch(function () { done(); });
+  }
+
+  function pump() {
+    if (!queue.length) { warmDocs(0); return; }        // assets done → warm the HTML documents
+    const kind = queue[0].kind;
+    const max  = kind === "audio" ? 2 : 3;
+    const batch = [];
+    while (batch.length < max && queue.length && queue[0].kind === kind) batch.push(queue.shift());
+    Promise.all(batch.map(function (it) { return prefetch(it.url); }))
+      .then(function () { idle(pump); });
+  }
+
+  /* Chrome keys subframe DOCUMENT loads into their own HTTP-cache partition
+     (an is-subframe flag on the cache key), so the fetch() of index.html above
+     can never warm the game iframe's actual navigation — landing would still
+     re-download the HTML. Warm it with a hidden SANDBOXED iframe instead:
+     `sandbox` without allow-scripts parses the document (and its
+     parser-visible subresources, all cache hits by now) into exactly the right
+     partition while the game's JS — and therefore its audio autoplay — can
+     never run. Each warm frame is removed as soon as it has loaded. */
+  let docsWarmed = false;
+  function warmDocs(i) {
+    if (i === 0) { if (docsWarmed) return; docsWarmed = true; }
+    if (i >= gamePages.length) return;
+    const f = document.createElement("iframe");
+    f.setAttribute("sandbox", "");                     // no scripts → boots nothing, plays nothing
+    f.setAttribute("aria-hidden", "true");
+    f.tabIndex = -1;
+    f.style.cssText = "position:absolute;left:-9999px;top:-9999px;width:2px;height:2px;border:0;visibility:hidden;pointer-events:none;";
+    let done = false;
+    const fin = function () {
+      if (done) return; done = true;
+      if (f.parentNode) f.parentNode.removeChild(f);
+      idle(function () { warmDocs(i + 1); });
+    };
+    f.onload = function () { setTimeout(fin, 500); };  // small grace for late subresources
+    f.onerror = fin;
+    setTimeout(fin, 20000);                            // safety net — never leave a warm frame behind
+    f.src = gamePages[i].src;
+    document.body.appendChild(f);
+  }
+
+  // Sequential per game so LBD 1 (the earlier page) is fully queued first.
+  function start(i) {
+    if (i >= gamePages.length) { idle(pump); return; }
+    enqueueGame(gamePages[i], function () { start(i + 1); });
+  }
+  function kickoff() { idle(function () { start(0); }); }
+  if (document.readyState === "complete") kickoff();
+  else window.addEventListener("load", kickoff, { once: true });
+})();
 
 let opened = false;      // has the cover been opened?
 let ready  = false;      // has the cover FINISHED opening? (flips allowed only then)
@@ -694,6 +803,7 @@ function turnLeaf(leaf) {                 // shared flip visuals + timing
 }
 function goNext() {
   if (!opened || !ready || animating) return;   // wait until the cover has fully opened
+  if (lbdFullscreen) return;                     // game is fullscreen mid-play (keyboard would flip the book underneath it)
   if (flipped >= totalPages - 1) return;         // already on the LAST page (THE END)
   animating = true;
   const leaf = leaves[flipped];                  // the page to turn
@@ -702,6 +812,7 @@ function goNext() {
 }
 function goPrev() {
   if (!opened || !ready || animating) return;   // wait until the cover has fully opened
+  if (lbdFullscreen) return;              // game is fullscreen mid-play — see goNext()
   if (flipped <= 0) return;               // already on the first page
   animating = true;
   flipped--;
@@ -1141,10 +1252,12 @@ let audioCtx = null;
 const sfxBuf = {};                          // name -> { buffer, offset (seconds) }
 
 // Fallback <audio> elements — used ONLY if Web Audio fails to init or decode.
-const flipSound = new Audio("sfx/Page%20flip.mp3");
-flipSound.preload = "auto";
-const coverFlipSound = new Audio("sfx/cover%20page%20flip.mp3");
-coverFlipSound.preload = "auto";
+// preload="none": the inlined SFX_DATA path serves 99% of sessions, so these
+// must not double-download; they fetch only if the fallback actually plays.
+const flipSound = new Audio("sfx/Page%20flip.ogg");
+flipSound.preload = "none";
+const coverFlipSound = new Audio("sfx/cover%20page%20flip.ogg");
+coverFlipSound.preload = "none";
 coverFlipSound.volume = 0.35;
 
 (function initSfx() {

@@ -1548,8 +1548,12 @@
     flex-direction: column;
     gap: 26px;
   }
+  /* Opaque sky→sand gradient that mirrors the title art (Bgm.webp). Without
+     it the overlay is see-through, so during the brief moment before the
+     banner image decodes the animated stream lanes behind it flash into view.
+     The banner (object-fit: cover) paints over this the instant it loads. */
   #startOverlay {
-    background: transparent;
+    background: linear-gradient(180deg, #0480f8 0%, #4aa6f6 42%, #fdd148 100%);
   }
   .overlay h1 {
     color: #fff;
@@ -2071,6 +2075,44 @@
     to   { opacity: 1; }
   }
 
+  /* ---- End-of-game "Next" button ----
+     Bottom-right so it clears the centred genie, above every final-screen
+     layer (genie z:8, magic z:5) and tappable. Fades + gently pulses in a
+     beat after the screen appears so it reads as the natural next step. */
+  .final-next-btn {
+    position: absolute;
+    right: 4%;
+    bottom: 6%;
+    z-index: 12;
+    padding: 14px clamp(38px, 5vw, 64px);
+    background: linear-gradient(180deg, #ffd54a, #f5a51a);
+    border: 5px solid #fff;
+    border-radius: 40px;
+    font-family: inherit;
+    font-size: clamp(20px, 2.6vw, 34px);
+    font-weight: 800;
+    color: #8b3a1c;
+    cursor: pointer;
+    box-shadow: 0 8px 0 #c47a0a, 0 10px 18px rgba(0,0,0,0.35);
+    opacity: 0;
+    animation:
+      finalNextIn 460ms ease 700ms forwards,
+      finalNextPulse 1.6s ease-in-out 1160ms infinite;
+  }
+  .final-next-btn:active {
+    transform: translateY(4px);
+    box-shadow: 0 4px 0 #c47a0a, 0 6px 10px rgba(0,0,0,0.3);
+    animation: finalNextIn 460ms ease forwards;
+  }
+  @keyframes finalNextIn {
+    from { opacity: 0; transform: translateY(16px) scale(0.94); }
+    to   { opacity: 1; transform: translateY(0)    scale(1); }
+  }
+  @keyframes finalNextPulse {
+    0%, 100% { transform: scale(1); }
+    50%      { transform: scale(1.05); }
+  }
+
   /* hard-disable any leftover old final/pre-win effects */
   .final-badge,
   .final-awesome,
@@ -2106,9 +2148,12 @@
     .final-magic-aura,
     .final-genie-floor-glow,
     .final-genie,
-    .magic-particle {
+    .magic-particle,
+    .final-next-btn {
       animation: none !important;
     }
+    /* Keep the button visible (its fade-in is animation-driven). */
+    .final-next-btn { opacity: 1 !important; }
     /* With animations off, neutralise the entrance transforms so everything
        sits in its resting (visible, full-size) state. */
     .final-pond-screen { opacity: 1; }
@@ -2237,6 +2282,10 @@
     <img class="final-genie" src="assets/genie.webp" alt="" aria-hidden="true">
 
     <div class="final-magic-layer" aria-hidden="true"></div>
+
+    <!-- End-of-game CTA. Sits above the genie/magic layers so it's tappable.
+         Signals the host page to advance (see finalNextBtn handler). -->
+    <button class="final-next-btn" id="finalNextBtn" type="button">Next</button>
   </div>
 
 </div>
@@ -2498,7 +2547,9 @@ const TUTORIAL_SCENES = {
     ocean: false,
     controls: true,
     vo: 'tapDown',
-    genie: { pose: 'lying', left: 50, bottom: 13, width: 28, bounce: false },
+    // Gogo shifted right so the lying pose's pointing fingertip (≈ left + 2.9%
+    // of the stage) lands over the DOWN button (x 58.5%). See #downBtn CSS.
+    genie: { pose: 'lying', left: 56, bottom: 13, width: 28, bounce: false },
     speech: { text: 'Tap to move the fish down.', flip: false },
     highlightButton: 'down',
     handButton: 'down',
@@ -2525,7 +2576,9 @@ const TUTORIAL_SCENES = {
     controls: true,
     vo: 'tapUp',
     fish: { color: 'green', lane: 3, left: 88 },
-    genie: { pose: 'lying', left: 50, bottom: 13, width: 28, bounce: false },
+    // Gogo shifted left so the lying pose's pointing fingertip (≈ left + 2.9%
+    // of the stage) lands over the UP button (x 41.5%). See #upBtn CSS.
+    genie: { pose: 'lying', left: 39, bottom: 13, width: 28, bounce: false },
     speech: { text: 'Tap to move the fish up.', flip: false },
     highlightButton: 'up',
     handButton: 'up',
@@ -3427,7 +3480,9 @@ async function transitionToWinMusic() {
       winFadeTimer = null;
       bgMusic.pause();
       bgMusic.volume = BG_VOLUME; // reset for any future replay
-      winMusic.volume = WIN_VOLUME;
+      // Land at the ducked level if the win cheer is still speaking, so the
+      // voice stays clear over the freshly-full win loop.
+      winMusic.volume = musicLevel(WIN_VOLUME);
     }
   }, interval);
 }
@@ -3446,6 +3501,48 @@ function resumeGameplayMusic() {
   bgMusic.volume = BG_VOLUME;
   bgMusic.play().catch(() => {});
 }
+
+/* ---------- Music ducking during dialogue ----------
+   Whenever a spoken line (any narration / VO) is playing, drop the
+   background track to a fraction of its level so the voice stays clear,
+   then bring it back the moment the line ends. Works for whichever track
+   is live — the gameplay loop or the win loop. */
+const DUCK_FACTOR = 0.3;   // duck to 30% of the track's normal level
+let voDuckCount = 0;       // number of spoken lines currently playing
+
+// Current music level for whichever track is playing, honouring the duck.
+function musicLevel(base) {
+  return voDuckCount > 0 ? base * DUCK_FACTOR : base;
+}
+function applyMusicLevels() {
+  if (winFadeTimer) return; // don't fight an in-flight win crossfade
+  if (bgMusic && !bgMusic.paused)  bgMusic.volume  = musicLevel(BG_VOLUME);
+  if (winMusic && !winMusic.paused) winMusic.volume = musicLevel(WIN_VOLUME);
+}
+function duckMusicForVO()   { voDuckCount++; applyMusicLevels(); }
+function restoreMusicAfterVO() { voDuckCount = Math.max(0, voDuckCount - 1); applyMusicLevels(); }
+
+// Balanced per-element duck/restore. Ignores the muted priming plays
+// (primeTutorialVO) so only real, audible lines duck the music.
+function attachVoDucking(el) {
+  if (!el) return;
+  el.addEventListener('play', () => {
+    if (el.muted || el._ducking) return;
+    el._ducking = true;
+    duckMusicForVO();
+  });
+  const undo = () => {
+    if (!el._ducking) return;
+    el._ducking = false;
+    restoreMusicAfterVO();
+  };
+  el.addEventListener('ended', undo);
+  el.addEventListener('pause', undo);
+}
+// Every narration element ducks the music while it speaks: tutorial lines,
+// the wrong/win feedback VO (both live in TUTORIAL_VO) and the title line.
+Object.values(TUTORIAL_VO).forEach(attachVoDucking);
+attachVoDucking(document.getElementById('voBanner'));
 
 // Pause music when tab is hidden; resume the correct track when it returns.
 document.addEventListener('visibilitychange', () => {
@@ -6322,7 +6419,23 @@ if (retryBtn) {
   };
 }
 
+// End-of-game "Next": tell the host page the activity is complete so it can
+// advance to whatever comes next. Harmless no-op when the game is opened
+// standalone (no parent frame acts on the message). The host can listen for
+// window message { type: 'FISH_MIXUP_NEXT' } or the 'fishmixup:next' event.
+const finalNextBtn = document.getElementById('finalNextBtn');
+if (finalNextBtn) {
+  finalNextBtn.addEventListener('click', () => {
+    const detail = { type: 'FISH_MIXUP_NEXT', status: 'complete' };
+    try { window.parent && window.parent.postMessage(detail, '*'); } catch (_) {}
+    try { window.dispatchEvent(new CustomEvent('fishmixup:next', { detail })); } catch (_) {}
+  });
+}
+
 controls.classList.add('hidden');
 </script>
+<!-- Flipbook-integration bridge: host handshake + idle asset warm-up.
+     Inert when the game is opened standalone. Must stay the LAST script. -->
+<script src="embed-bridge.js"></script>
 </body>
 </html>
