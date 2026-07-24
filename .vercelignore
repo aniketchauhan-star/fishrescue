@@ -1,0 +1,8 @@
+# Dev tooling / configs that must not ship with the deployed site.
+LBD 2/debug.js
+LBD 1/vercel.json
+LBD 2/vercel.json
+LBD 1/.gitignore
+LBD 2/.gitignore
+.gitignore
+*.md

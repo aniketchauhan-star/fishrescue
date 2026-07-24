@@ -54,21 +54,21 @@ console.log("%c✅ [The Story Night] loaded — 3D flipbook · full-bleed pages 
 // Add / remove / reorder pages freely — the flip engine and the "Page X / N"
 // counter update automatically.
 const pages = [
-  { type: "video", src: "assets/page-01.mp4" },  // 1 — opening video
-  { type: "video", src: "assets/page-02.mp4", game: "ponds" },  // 2 — interactive ponds after the video
-  { type: "video", src: "assets/page-03.mp4" },  // 3
-  { type: "video", src: "assets/page-04.mp4" },  // 4
-  { type: "video", src: "assets/page-05.mp4" },  // 5
-  { type: "video", src: "assets/page-06.mp4" },  // 6
+  { type: "video", src: "assets/page-01.webm" },  // 1 — opening video
+  { type: "video", src: "assets/page-02.webm", game: "ponds" },  // 2 — interactive ponds after the video
+  { type: "video", src: "assets/page-03.webm" },  // 3
+  { type: "video", src: "assets/page-04.webm" },  // 4
+  { type: "video", src: "assets/page-05.webm" },  // 5
+  { type: "video", src: "assets/page-06.webm" },  // 6
   // Fish Mix-Up game — after page 6. Straight to full screen; auto-advances when done.
   { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/bg.webp" },
-  { type: "video", src: "assets/page-07.mp4" },  // 7
-  { type: "video", src: "assets/page-08.mp4" },  // 8
+  { type: "video", src: "assets/page-07.webm" },  // 7
+  { type: "video", src: "assets/page-08.webm" },  // 8
   // LBD 2 game — after page 8. Comes STRAIGHT to full screen (never shown inside the
   // little flipbook page); auto-advances when finished; replays when you return.
   { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/bg.webp" },
-  { type: "video", src: "assets/page-09.mp4" },  // 9
-  { type: "video", src: "assets/page-10.mp4" },  // 10
+  { type: "video", src: "assets/page-09.webm" },  // 9
+  { type: "video", src: "assets/page-10.webm" },  // 10
   { type: "end" },                                // THE END page (cream) + Replay
 ];
 
@@ -110,7 +110,7 @@ function makeMedia(page) {
     // scene shows INSTANTLY and — because it equals where playback starts — there's no
     // jump when the video then plays. Posters are tiny (~40KB) and live in assets/posters/.
     media.setAttribute("poster",
-      page.src.replace(/^assets\//, "assets/posters/").replace(/\.mp4$/i, ".webp"));
+      page.src.replace(/^assets\//, "assets/posters/").replace(/\.webm$/i, ".webp"));
     // LAZY: do NOT eager-buffer. With 25 videos, preload="auto" made the browser
     // open + decode every clip on load (huge memory/CPU spike + open lag). We only
     // buffer the page you're on + the next one, on demand (see warmVideo()).
@@ -485,9 +485,6 @@ function setLbdFullscreen(on, instant) {
   }
   lbdStage.classList.toggle("fullscreen", on);   // expand to / shrink from full screen
   document.body.classList.toggle("lbd-fullscreen", on);
-  // The game has its OWN music — hush the flipbook's while it's on screen, resume after.
-  if (on) { try { bgMusic.pause(); } catch (_) {} }
-  else { playBgMusic(); }
   clearTimeout(lbdAnimTimer);
   if (!instant) lbdAnimTimer = setTimeout(function () { lbdStage.classList.remove("lbd-anim"); }, 460);
 }
@@ -869,7 +866,6 @@ function runOpenSequence() {
   soundOn();
   resumeAudio();
   playCoverFlip();
-  playBgMusic();                        // start the looping background music
   primeVideo(0); primeVideo(1);         // unlock page 1 + 2 inside the gesture
   refreshMedia();                       // start the page-1 video right away
   // Once the cover has FULLY opened, park it, lift the pages above it, hand over
@@ -926,7 +922,6 @@ function resetToStart() {
   }
   resetLbd(); lbdWasOn = false;
   if (homeBtn) homeBtn.classList.remove("show");
-  try { bgMusic.pause(); bgMusic.currentTime = 0; } catch (_) {}   // stop music; restarts on Play
   updateProgress();                            // hides the progress read-out (not opened)
 }
 
@@ -964,7 +959,7 @@ function closeBookToCover(afterReset) {
    swing, land on the front cover, and re-arm the title VO for another read. */
 function replayBook() {
   if (!opened || animating) return;
-  closeBookToCover(function () { _titleVoPlayed = false; playTitleVo(); });
+  closeBookToCover();
 }
 
 /* ---- HOME: close the book (reverse of the opening swing) and land on the front
@@ -1158,68 +1153,26 @@ window.addEventListener("orientationchange", onViewportChange);
 })();
 
 /* ==========================================================================
-   SOUND  —  real audio files in sfx/: Page flip.mp3 (every page flip),
-   cover page flip.mp3 (the cover opening), and BG Music.mp3 (looping background
-   music at 40% volume). All muted until the book is opened (a user gesture).
+   SOUND  —  real audio files in sfx/ (Ogg Opus): Page flip.ogg (every page
+   flip) and cover page flip.ogg (the cover opening), played through Web Audio
+   from the inlined SFX_DATA. All muted until the book is opened (a user
+   gesture). NOTE: a title voice-over ("the story night") and looping BG music
+   ("BG Music") were referenced here historically, but the recordings were
+   never produced — those code paths 404'd on every load and have been
+   removed. Re-add alongside real files if the content ever lands.
    ========================================================================== */
 let muted = true;
 
-/* ---- Title voice-over: "The Story Night" ---------------------------------
-   Plays as soon as the flipbook loads. Browsers BLOCK audible autoplay before
-   any user interaction, so if the load-time attempt is refused we play it on the
-   very first user gesture (tap / key / touch) instead. Plays ONCE per load.
-   (.ogg plays in Chrome/Edge/Firefox; Safari would need an .mp3/.m4a version.) */
-const titleVo = new Audio("sfx/the%20story%20night.ogg");
-titleVo.preload = "auto";
-try { titleVo.load(); } catch (_) {}         // buffer it NOW so playback is instant (no start lag)
-const TITLE_VO_SKIP = 0;                      // seconds to skip if the CLIP has leading silence (bump to e.g. 0.4)
-let _titleVoPlayed = false;
-function _titleGesture() {
-  window.removeEventListener("pointerdown", _titleGesture, true);
-  window.removeEventListener("keydown",     _titleGesture, true);
-  window.removeEventListener("touchstart",  _titleGesture, true);
-  playTitleVo();
-}
-function playTitleVo() {
-  if (_titleVoPlayed) return;
-  try { titleVo.currentTime = TITLE_VO_SKIP; } catch (_) {}
-  const p = titleVo.play();
-  if (p && p.then) p.then(function () { _titleVoPlayed = true; }).catch(function () {});
-  else _titleVoPlayed = true;
-}
-// Arm the first-gesture fallback IMMEDIATELY (so the very first tap fires the VO
-// with ZERO delay) AND attempt autoplay right now — whichever the browser allows
-// first wins; the other is a no-op (guarded by _titleVoPlayed).
-window.addEventListener("pointerdown", _titleGesture, true);
-window.addEventListener("keydown",     _titleGesture, true);
-window.addEventListener("touchstart",  _titleGesture, true);
-playTitleVo();   // try to autoplay the moment the flipbook loads
-
-// Looping BACKGROUND MUSIC at 40% volume. Started on open (a user gesture) so
-// the browser allows it to play with sound.
-const bgMusic = new Audio("sfx/BG%20Music.mp3");
-bgMusic.loop = true;
-bgMusic.volume = 0.20;                      // 20% volume, per request
-bgMusic.preload = "auto";
-function playBgMusic() {
-  try {
-    const p = bgMusic.play();
-    if (p && p.catch) p.catch(function () {});   // ignore autoplay rejections
-  } catch (_) {}
-}
-
 /* ---- Pause ALL audio when the tab / window goes to the background -----------
-   Background music AND the current page's video (its voice-over) must stop the
-   moment the reader switches tab or app, and resume when they come back — they
-   were continuing to play in the background. Covers visibilitychange (tab switch),
-   blur (other window), and pagehide (mobile app switch / bfcache). */
-let _bgWasPlaying = false;
+   The current page's video (its voice-over) must stop the moment the reader
+   switches tab or app, and resume when they come back — it was continuing to
+   play in the background. Covers visibilitychange (tab switch), blur (other
+   window), and pagehide (mobile app switch / bfcache). */
 function currentVideo() {
   const leaf = leaves[flipped];
   return leaf ? leaf.querySelector("video.page-media") : null;
 }
 function pauseAllAudioFB() {
-  if (!bgMusic.paused) { _bgWasPlaying = true; try { bgMusic.pause(); } catch (_) {} }
   const v = currentVideo();
   if (v && !v.paused) { v.dataset.wasPlaying = "1"; try { v.pause(); } catch (_) {} }
   if (audioCtx && audioCtx.state === "running") { try { audioCtx.suspend(); } catch (_) {} }
@@ -1228,7 +1181,6 @@ function resumeAllAudioFB() {
   if (document.hidden || !document.hasFocus()) return;   // only when truly back in front
   if (!opened) return;                                   // nothing plays before the book opens
   if (audioCtx && audioCtx.state === "suspended") { try { audioCtx.resume(); } catch (_) {} }
-  if (_bgWasPlaying) { _bgWasPlaying = false; playBgMusic(); }
   const v = currentVideo();
   if (v && v.dataset.wasPlaying && !v.ended) { delete v.dataset.wasPlaying; const p = v.play(); if (p && p.catch) p.catch(function () {}); }
 }
