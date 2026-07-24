@@ -223,7 +223,7 @@
   }
 
   /* ---- POND mini-game (interactive ponds revealed after a page's video) ------
-     A full-page layer on top of the finished video: the scene image (1→5.png),
+     A full-page layer on top of the finished video: the scene image (1→5.webp),
      four invisible round hotspots over the ponds, and a hand nudge that taps the
      pond to touch next. JS toggles .show and .active + positions the hand. */
   .pond-game {
@@ -804,6 +804,34 @@
     will-change: transform;
   }
   .leaf.flipped { transform: rotateY(-180deg); }
+  /* GPU WINDOWING (set from renderLeaves): leaves far from the current spread
+     are guaranteed occluded. visibility:hidden stops paint, will-change:auto
+     releases the promoted layer, so 13 full-viewport 3D layers never pile up
+     and overflow the GPU texture budget (the cause of intermittent BLANK
+     pages on real machines — textures get evicted while devtools looks clean). */
+  .leaf.gpu-parked { visibility: hidden; will-change: auto; }
+  /* Children with their own compositing layers (video elements, filtered or
+     animated layers like the pond hand) can IGNORE the parent leaf's
+     backface-visibility and ghost over other pages while the leaf is turned
+     away — give them their own backface-visibility… */
+  .leaf .face .page-media,
+  .leaf .face .pond-game,
+  .leaf .face .pond-img,
+  .leaf .face .pond-hand {
+    backface-visibility: hidden; -webkit-backface-visibility: hidden;
+  }
+  /* …AND hard-hide them once their face has turned away. The delay matches the
+     flip transition so they vanish exactly when the masking turn completes,
+     never mid-animation. */
+  .leaf .face.front .page-media,
+  .leaf .face.front .pond-game {
+    transition: visibility 0s linear 0s;
+  }
+  .leaf.flipped .face.front .page-media,
+  .leaf.flipped .face.front .pond-game {
+    visibility: hidden;
+    transition-delay: var(--flip-ms);
+  }
 
   .leaf .face {
     position: absolute; inset: 0; overflow: hidden;
@@ -901,7 +929,7 @@
   /* Content protection: the whole scene is non-selectable / non-saveable so the
      story art can't be copied via long-press, drag, or text selection. (Right-click
      "Save image / Copy" is blocked in script.js.) */
-  .scene, .book-stage, #flipbook, .cover, .cover-img, .bubble, .sbub {
+  .scene, .book-stage, #flipbook, .cover, .cover-img {
     -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
     -webkit-user-drag: none; user-drag: none;
     -webkit-touch-callout: none;
@@ -949,90 +977,8 @@
   body.lbd-fullscreen .home-btn,
   body.lbd-fullscreen .arrow { display: none !important; }
 
-  /* ---- Speech bubble (SVG) --------------------------------------------------
-     A white comic bubble with a black outline + purple neon glow and a tail,
-     drawn as an inline SVG so position, size, angle and tail direction are fully
-     controllable per page (geometry set inline from the page's `bubble` config).
-     Sizes are in the book's 1280x720 space. Revealed once the page lands. */
-  .sbub {
-    position: absolute; z-index: 6; pointer-events: none;
-    width: var(--sbw, 220px); height: calc(var(--sbw, 220px) * 0.74);
-    transform: rotate(var(--sbrot, 0deg));
-    transform-origin: 50% 55%;
-    opacity: 0;                                   /* hidden until the page lands */
-  }
-  .sbub-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible;
-              filter: drop-shadow(0 0 6px rgba(178,84,255,0.95))
-                      drop-shadow(0 0 2px rgba(214,150,255,0.9)); }
-  .sbub-shape path, .sbub-shape ellipse {
-    fill: #fff; stroke: #141414; stroke-width: 2.2; stroke-linejoin: round;
-  }
-  .sbub-text {
-    position: absolute; left: 50%; top: 43%; transform: translate(-50%, -50%);
-    width: 76%; text-align: center;
-    font-family: var(--font-head); font-weight: 700; color: #141414;
-    line-height: 1.06; font-size: 34px; text-wrap: balance;
-  }
-  .sbub.revealed { animation: sbubPop 480ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-  @keyframes sbubPop {
-    0%   { opacity: 0; transform: rotate(var(--sbrot,0deg)) scale(0.6); }
-    60%  { opacity: 1; transform: rotate(var(--sbrot,0deg)) scale(1.05); }
-    100% { opacity: 1; transform: rotate(var(--sbrot,0deg)) scale(1); }
-  }
-
-  /* ---- Speech bubble --------------------------------------------------------
-     The bubble artwork is a full-page (1920x1080) transparent PNG with the bubble
-     drawn in one region. We CROP to just that region (measured bounding box) via
-     a background-image, then place + size the crop FREELY per page by setting the
-     box position (top/left/right) and its width (--w, in book-space px). This lets
-     the same asset sit top-right on one page and centre-left on another.
-     Geometry (position, --w, text offsets, flip) is set inline from script.js.
-     ========================================================================== */
-  .bubble {
-    position: absolute; z-index: 6; pointer-events: none;
-    width: var(--w, 320px);
-    opacity: 0;                                   /* hidden until the page lands */
-    transform-origin: 50% 55%;                    /* pop from around the bubble body */
-  }
-  .bubble .bubble-bg {
-    position: absolute; inset: 0;
-    background-repeat: no-repeat;
-    filter: drop-shadow(0 6px 12px rgba(0,0,0,0.28));   /* lift the bubble off the art */
-  }
-  .bubble .bubble-bg.flip { transform: scaleX(-1); }    /* mirror → tail points the other way */
-  .bubble .bubble-text {
-    position: absolute; left: 50%; top: 42%;
-    transform: translate(-50%, -50%);
-    max-width: 68%; text-align: center;
-    font-family: var(--font-head); font-weight: 700;
-    color: #1b1533; line-height: 1.1;
-    font-size: 44px;                              /* fixed px in book space; tuned per page */
-    text-wrap: balance;
-  }
-
-  /* Crop maths per bubble (derived from the measured bounding boxes). Height is
-     locked to the bubble's aspect ratio; bg-size/position show only the bbox. */
-  .bubble.neel       { height: calc(var(--w) * 0.6972); }
-  .bubble.neel       .bubble-bg {
-    background-image: url("assets/neel dialogue box for one time..webp");
-    background-size: calc(var(--w) * 2.2272) auto;
-    background-position: calc(var(--w) * -0.7621) calc(var(--w) * -0.2645);
-  }
-  .bubble.everywhere { height: calc(var(--w) * 0.7067); }
-  .bubble.everywhere .bubble-bg {
-    background-image: url("assets/dialogue box for everywhere..webp");
-    background-size: calc(var(--w) * 2.1501) auto;
-    background-position: calc(var(--w) * -0.5756) calc(var(--w) * -0.2385);
-  }
-
-  /* Pop-in reveal: the bubble scales up from small with a springy overshoot and
-     fades in — played once the page has fully settled ("for one time"). */
-  .bubble.revealed { animation: bubblePop 620ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
-  @keyframes bubblePop {
-    0%   { opacity: 0; transform: scale(0.5)  translateY(12px); }
-    60%  { opacity: 1; transform: scale(1.04) translateY(0);    }
-    100% { opacity: 1; transform: scale(1)    translateY(0);    }
-  }
+  /* (Speech-bubble styles removed — no page config used them and the PNG
+     bubble artwork was never shipped. Restore from git history with real art.) */
 
   /* ==========================================================================
      CONTROLS  —  arrows, progress read-out, mute toggle

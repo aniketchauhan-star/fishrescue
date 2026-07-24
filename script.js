@@ -20,7 +20,7 @@ window.addEventListener("error", function (ev) {
 
 // If you can read this line in the console, the script parsed with NO syntax
 // error and you are running the CURRENT file (not a cached copy).
-console.log("%c✅ [The Story Night] loaded — 3D flipbook · full-bleed pages · speech bubbles.",
+console.log("%c✅ [The Story Night] loaded — 3D flipbook · full-bleed pages.",
             "font-weight:bold;color:#7d5fd0;font-size:13px");
 
 /* ============================================================================
@@ -28,31 +28,18 @@ console.log("%c✅ [The Story Night] loaded — 3D flipbook · full-bleed pages 
    ----------------------------------------------------------------------------
    Every entry below is ONE page of the book, shown in order after the cover.
 
-     • type   : "video"  → a full-page video (e.g. assets/1 page.mp4)
+     • type   : "video"  → a full-page video (e.g. assets/page-01.webm)
                 "image"  → a full-page picture (e.g. assets/3 page.webp)
      • src    : the media file for that page.
      • delay  : (video only, optional) milliseconds to wait after landing on the
                 page before the video starts (e.g. delay: 3000 → starts after 3s).
                 Omit / 0 → the video starts instantly.
-     • bubble : (optional) a speech bubble that POPS IN once the reader has
-                FULLY landed on the page. Set:
-                   kind     : "neel" (pink) or "everywhere" (glowing) — picks
-                              which bubble artwork + crop to use.
-                   text     : the words shown inside the bubble.
-                   box      : where + how big — { top/left/right/bottom, w }.
-                              positions are CSS lengths (e.g. "3%"); w is the
-                              bubble WIDTH in book-space px (book is 1280x720).
-                   flip     : true → mirror the bubble so its tail points the
-                              other way.
-                   textLeft / textTop / fontSize : fine-tune the words inside.
 
    Add / remove / reorder pages freely — the flip engine and the "Page X / N"
    counter update automatically.
    ============================================================================ */
-// TWO-PAGE sample template (the game has been removed). Each video page has a
-// matching first-frame poster in assets/posters/ so the scene shows instantly.
-// Add / remove / reorder pages freely — the flip engine and the "Page X / N"
-// counter update automatically.
+// Each video page has a matching first-frame poster in assets/posters/ so the
+// scene shows instantly.
 const pages = [
   { type: "video", src: "assets/page-01.webm" },  // 1 — opening video
   { type: "video", src: "assets/page-02.webm", game: "ponds" },  // 2 — interactive ponds after the video
@@ -131,17 +118,16 @@ function makeMedia(page) {
     //    still playing (canShowHint() blocks it) — only 5s after it ends. It fires
     //    ONCE per page arrival (armBlink) and any tap/flip cancels it. Skipped on the
     //    last page.
+    // THREE reveal paths feed the same gate (pageMediaReveal): the 'ended'
+    // event, the 'error' event, and a per-page watchdog timer armed in
+    // refreshMedia — a broken/stalled video can never strand the child.
     media.addEventListener("ended", function () {
-      if (!opened || !ready || lbdFullscreen || flipped >= totalPages - 1) return;
       if (!leaves[flipped] || !leaves[flipped].contains(media)) return;   // only the current page
-      if (page.game === "ponds") { startPondGame(); return; }             // pond game instead of the flip tutorial
-      if (!armBlink) return;                     // already cued for this visit
-      armBlink = false;                          // one tutorial per page arrival
-      // schedule the hand-nudge tutorial 5s AFTER the video ends (then it repeats
-      // while idle, and stops on any interaction)
-      clearTimeout(idleHintTimer);
-      clearTimeout(nudgeHideTimer);
-      idleHintTimer = setTimeout(triggerHint, 5000);
+      pageMediaReveal(page);
+    });
+    media.addEventListener("error", function () {
+      if (!leaves[flipped] || !leaves[flipped].contains(media)) return;
+      pageMediaReveal(page);
     });
   } else {
     media.decoding = "async";
@@ -150,72 +136,8 @@ function makeMedia(page) {
   return media;
 }
 
-/* ---- Build one speech bubble (hidden until the page fully lands) ---------
-   The bubble artwork + crop live in styles.css (.bubble.neel / .bubble.everywhere).
-   Here we only apply the per-page geometry (position, width, flip) + the text. */
-function makeBubble(bubble) {
-  const wrap = document.createElement("div");
-  wrap.className = "bubble" + (bubble.kind ? " " + bubble.kind : "");
-
-  const box = bubble.box || {};
-  ["top", "left", "right", "bottom"].forEach(function (k) {
-    if (box[k] != null) wrap.style[k] = box[k];
-  });
-  if (box.w != null) wrap.style.setProperty("--w", box.w + "px");
-
-  const bg = document.createElement("div");
-  bg.className = "bubble-bg" + (bubble.flip ? " flip" : "");
-  wrap.appendChild(bg);
-
-  if (bubble.text) {
-    const t = document.createElement("div");
-    t.className = "bubble-text";
-    t.textContent = bubble.text;
-    if (bubble.textLeft) t.style.left = bubble.textLeft;
-    if (bubble.textTop)  t.style.top  = bubble.textTop;
-    if (bubble.fontSize) t.style.fontSize = bubble.fontSize;
-    wrap.appendChild(t);
-  }
-  return wrap;
-}
-
-/* ---- Build one SVG speech bubble (white + black outline + purple glow) -----
-   cfg = { text, box:{top,left,right,bottom,w}, tail, rot, fontSize }
-     box   : position of the bubble box + its WIDTH in book-space px
-     tail  : "down" | "down-left" | "down-right"  (which way the tail points)
-     rot   : tilt in degrees (optional)
-   Hidden until the page lands (revealed by refreshMedia). */
-const SBUB_TAILS = {
-  "down":       "M42 57 L58 57 L50 73 Z",
-  "down-left":  "M30 55 L47 59 L16 73 Z",
-  "down-right": "M53 59 L70 55 L84 73 Z"
-};
-function makeSpeechBubble(cfg) {
-  const wrap = document.createElement("div");
-  wrap.className = "sbub";
-  const box = cfg.box || {};
-  ["top", "left", "right", "bottom"].forEach(function (k) {
-    if (box[k] != null) wrap.style[k] = box[k];
-  });
-  if (box.w != null) wrap.style.setProperty("--sbw", box.w + "px");
-  if (cfg.rot)       wrap.style.setProperty("--sbrot", cfg.rot + "deg");
-
-  const tailPath = SBUB_TAILS[cfg.tail] || SBUB_TAILS.down;
-  wrap.innerHTML =
-    '<svg class="sbub-svg" viewBox="0 0 100 74" aria-hidden="true">' +
-      '<g class="sbub-shape">' +
-        '<path d="' + tailPath + '"/>' +
-        '<ellipse cx="50" cy="32" rx="47" ry="29"/>' +
-      '</g>' +
-    '</svg>';
-
-  const t = document.createElement("div");
-  t.className = "sbub-text";
-  t.textContent = cfg.text || "";
-  if (cfg.fontSize) t.style.fontSize = cfg.fontSize + "px";
-  wrap.appendChild(t);
-  return wrap;
-}
+/* (Speech-bubble builders removed: no page config used them and the bubble
+   artwork was never shipped — see git history to restore alongside real art.) */
 
 /* ---- Build the pages (one CSS 3D "leaf" per entry) ---------------------- */
 const flipbookEl  = document.getElementById("flipbook");
@@ -276,7 +198,6 @@ pages.forEach(function (page, i) {
       '</div>';
   } else {
     front.appendChild(makeMedia(page));                       // full-bleed image / video
-    if (page.bubble) front.appendChild(makeBubble(page.bubble));  // PNG speech bubble (revealed on land)
     if (page.game === "ponds") buildPondLayer(front);         // interactive pond mini-game layer
   }
   const curl = document.createElement("div");               // moving page-curl shading
@@ -368,18 +289,34 @@ function startPondGame() {
 }
 function pondPlayVoice(src, onEnd) {
   pondStopVoice();
-  pondVoice = new Audio(encodeURI(src));
+  pondVoice = new Audio(preloadSrc(src));    // blob: URL when preloaded → plays with zero fetch
   let done = false;
   const finish = function () { if (done) return; done = true; if (onEnd) onEnd(); };
   pondVoice.addEventListener("ended", finish, { once: true });
+  // One-time blob fallback: if the blob URL errors, retry the real file once.
+  pondVoice.addEventListener("error", function () {
+    const el = pondVoice;
+    if (el && el.src.indexOf("blob:") === 0) {
+      el.src = encodeURI(src);
+      const rp = el.play();
+      if (rp && rp.catch) rp.catch(finish);
+    } else { finish(); }                     // even the file failed → never stall the game
+  }, { once: true });
   const p = pondVoice.play();
   if (p && p.catch) p.catch(function () { finish(); });   // if it can't play, don't stall the game
 }
 function pondPlayTing(onEnd) {
-  const a = new Audio(encodeURI("sfx/ting.ogg"));
+  const a = new Audio(preloadSrc("sfx/ting.ogg"));
   let done = false;
   const finish = function () { if (done) return; done = true; if (onEnd) onEnd(); };
   if (onEnd) a.addEventListener("ended", finish, { once: true });
+  a.addEventListener("error", function () {
+    if (a.src.indexOf("blob:") === 0) {
+      a.src = encodeURI("sfx/ting.ogg");
+      const rp = a.play();
+      if (rp && rp.catch) rp.catch(finish);
+    } else { finish(); }
+  }, { once: true });
   const p = a.play();
   if (p && p.catch) p.catch(function () { finish(); });   // can't play → don't stall the voice
 }
@@ -541,102 +478,204 @@ window.addEventListener("message", function (e) {
 });
 
 /* ============================================================================
-   BACKGROUND GAME PREFETCH — kill the game-page loading gap.
-   Both LBD games attempt audio autoplay the moment they boot (title VO /
-   background music ~0.5s after their load event) and the iframe carries
-   allow="autoplay" — so a live iframe warmed in the background would play
-   music over the story pages. Therefore we do NOT pre-boot the iframe.
-   Instead, once the flipbook's own 'load' event has fired and the browser is
-   idle (requestIdleCallback, setTimeout fallback for Safari), every file of
-   every game — its index.html, embed-bridge.js and the full embed-assets.json
-   manifest — is pulled into the HTTP cache with low-priority fetches, in
-   small slices (~3 images or 2 audio files per idle period) so they never
-   crowd out the current page's video stream. Landing on a game page then
-   boots the iframe entirely from cache: no network wait, no spinner.
-   Games are warmed in book order (LBD 1's page comes first).
+   BOOT PRELOADER — 100% of assets behind a themed loading bar before Play.
+   The Play button is hidden while a gold progress bar (byte-accurate, weighted
+   by the real on-disk sizes in preload-manifest.js and refined per response
+   with Content-Length) fills. Files are fetched smallest-first (cover art,
+   images and posters land in the first seconds and are never starved behind
+   the big videos) with a concurrency of 5, through streaming readers so the
+   bar moves with every chunk. The bar is strictly monotonic.
+
+   • Flipbook media (g:"fb") is swapped to blob: URLs on its elements once
+     fetched — "loaded" truly means local. Each swap carries a one-time error
+     fallback back to the original file URL.
+   • Game files (g:"game") are warmed into the HTTP cache with the EXACT
+     request URLs the iframes will use; iframes cannot consume the parent's
+     blob: URLs. The games' HTML documents additionally get a sandboxed-iframe
+     warm (Chrome keys subframe DOCUMENT loads into their own cache partition,
+     so a plain fetch can never warm the iframe navigation; `sandbox` without
+     allow-scripts parses the doc into the right partition while the games' JS
+     — and therefore their audio autoplay — can never run).
+   • FAILURE NEVER BLOCKS: every fetch has an abort timeout scaled to its
+     size, any error/timeout/abort counts the file as done (elements keep
+     their original src), file:// skips straight to done, and an overall
+     watchdog force-finishes the bar so the child can never be stranded.
    ============================================================================ */
-(function () {
+const preloadedBlob = Object.create(null);   // exact request URL → blob: URL
+let bootDone = false;
+
+// Raw app path → preloaded blob URL if we have one, else the encoded path.
+// (Cache keys are the ENCODED request URLs, so encode before looking up.)
+function preloadSrc(rawUrl) {
+  const key = encodeURI(rawUrl);
+  return preloadedBlob[key] || key;
+}
+
+function idleCb(fn) {
+  if ("requestIdleCallback" in window) requestIdleCallback(fn, { timeout: 3000 });
+  else setTimeout(fn, 300);                  // Safari fallback
+}
+
+/* Sandboxed-iframe document warm for the embedded games (see header note). */
+let docsWarmed = false;
+function warmDocs(i) {
   const gamePages = pages.filter(function (p) { return p.type === "lbd" && p.src; });
-  if (!gamePages.length || !window.fetch) return;
+  if (i === 0) { if (docsWarmed) return; docsWarmed = true; }
+  if (i >= gamePages.length) return;
+  const f = document.createElement("iframe");
+  f.setAttribute("sandbox", "");             // no scripts → boots nothing, plays nothing
+  f.setAttribute("aria-hidden", "true");
+  f.tabIndex = -1;
+  f.style.cssText = "position:absolute;left:-9999px;top:-9999px;width:2px;height:2px;border:0;visibility:hidden;pointer-events:none;";
+  let done = false;
+  const fin = function () {
+    if (done) return; done = true;
+    if (f.parentNode) f.parentNode.removeChild(f);
+    idleCb(function () { warmDocs(i + 1); });
+  };
+  f.onload = function () { setTimeout(fin, 500); };  // small grace for late subresources
+  f.onerror = fin;
+  setTimeout(fin, 20000);                    // safety net — never leave a warm frame behind
+  f.src = gamePages[i].src;
+  document.body.appendChild(f);
+}
 
-  function idle(fn) {
-    if ("requestIdleCallback" in window) requestIdleCallback(fn, { timeout: 3000 });
-    else setTimeout(fn, 300);                       // Safari fallback
-  }
-  function prefetch(url) {
-    // Read the body to completion so the whole file is committed to HTTP cache.
-    return fetch(url, { credentials: "same-origin", priority: "low" })
-      .then(function (r) { return r.ok ? r.blob() : null; })
-      .catch(function () { return null; });
+/* Swap every page <video> to its preloaded blob: URL. One-time error fallback
+   reverts to the original file URL (and resumes playback if it was playing). */
+function swapVideosToBlobs() {
+  leaves.forEach(function (leaf, i) {
+    const v = leaf.querySelector("video.page-media");
+    if (!v) return;
+    const orig = pages[i] && pages[i].src;
+    const blob = orig && preloadedBlob[encodeURI(orig)];
+    if (!blob) return;
+    v.dataset.origSrc = orig;
+    v.addEventListener("error", function onBlobError() {
+      v.removeEventListener("error", onBlobError);
+      if (!v.dataset.origSrc) return;
+      const wasPlaying = !v.paused && !v.ended;
+      const at = v.currentTime || 0;
+      v.src = v.dataset.origSrc;             // back to the plain file URL
+      delete v.dataset.origSrc;
+      try { v.load(); v.currentTime = at; } catch (_) {}
+      if (wasPlaying) { const p = v.play(); if (p && p.catch) p.catch(function () {}); }
+    });
+    v.src = blob;                            // preload stays "none" — blob is already local
+  });
+}
+
+(function bootPreload() {
+  const loaderEl = document.getElementById("bootLoader");
+  const fillEl   = document.getElementById("bootFill");
+  const pctEl    = document.getElementById("bootPct");
+  const playEl   = document.getElementById("hint");
+  const files    = (window.PRELOAD_MANIFEST && window.PRELOAD_MANIFEST.files) || [];
+
+  let shown = 0;                             // monotonic displayed fraction (0..1)
+  function setBar(frac) {
+    frac = Math.max(shown, Math.min(1, frac));
+    if (frac <= shown && frac < 1) return;
+    shown = frac;
+    if (fillEl) fillEl.style.width = (frac * 100).toFixed(1) + "%";
+    if (pctEl)  pctEl.textContent = "Loading… " + Math.round(frac * 100) + "%";
+    if (loaderEl) loaderEl.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
   }
 
-  const queue = [];                                 // { url, kind:"image"|"audio" }
-  function enqueueGame(page, done) {
-    const base = page.src.slice(0, page.src.lastIndexOf("/") + 1);   // e.g. "LBD%201/"
-    // The game's shell files first, then its manifest of media paths.
-    Promise.all([prefetch(page.src), prefetch(base + "embed-bridge.js")])
-      .then(function () {
-        return fetch(base + "embed-assets.json", { credentials: "same-origin" })
-          .then(function (r) { return r.ok ? r.json() : null; });
+  function finish() {
+    if (bootDone) return;
+    bootDone = true;
+    shown = 0; setBar(1);                    // land the bar on a clean 100%
+    if (pctEl) pctEl.textContent = "100%";
+    // Deferred a tick: finish() can fire synchronously (file://, empty
+    // manifest) while `leaves` further down the file is still in its TDZ.
+    setTimeout(swapVideosToBlobs, 0);
+    if (loaderEl) loaderEl.classList.add("done");
+    if (playEl) { playEl.classList.remove("boot-hidden"); playEl.classList.add("boot-pop"); }
+    setTimeout(function () {
+      if (loaderEl && loaderEl.parentNode) loaderEl.parentNode.removeChild(loaderEl);
+    }, 700);
+    idleCb(function () { warmDocs(0); });    // silent iframe-partition HTML warm
+  }
+
+  // file:// (fetch blocked), no fetch(), or an empty manifest → nothing to
+  // meaningfully preload; reveal Play immediately.
+  if (!window.fetch || location.protocol === "file:" || !files.length) { finish(); return; }
+
+  let totalBytes = 0;
+  files.forEach(function (f) { totalBytes += f.s || 0; });
+  const got = new Array(files.length).fill(0);
+  function report() {
+    let sum = 0;
+    for (let k = 0; k < got.length; k++) sum += got[k];
+    setBar(totalBytes ? sum / totalBytes : 1);
+  }
+
+  // Smallest-first queue, ~5 transfers in flight.
+  const queue = files.map(function (f, i) { return { f: f, i: i }; })
+                     .sort(function (a, b) { return (a.f.s || 0) - (b.f.s || 0); });
+  const CONCURRENCY = 5;
+  let inFlight = 0, cursor = 0, settled = 0;
+
+  // Absolute watchdog: whatever the network does, the bar can never strand
+  // the child on a dead cover. (Transfers keep filling the HTTP cache after.)
+  const overallTimer = setTimeout(finish, 180000);
+
+  function startOne(item) {
+    const f = item.f, i = item.i;
+    inFlight++;
+    let ctrl = null, killTimer = 0;
+    if ("AbortController" in window) {
+      ctrl = new AbortController();
+      // Per-transfer abort: 15s base + ~8ms/KB (≈125 KB/s floor), 90s cap.
+      killTimer = setTimeout(function () { try { ctrl.abort(); } catch (_) {} },
+                             Math.min(90000, 15000 + Math.round((f.s || 0) / 128)));
+    }
+    let settledHere = false;
+    function done() {
+      if (settledHere) return;
+      settledHere = true;
+      clearTimeout(killTimer);
+      got[i] = f.s || got[i];                // failed/aborted counts as DONE — never block
+      report();
+      inFlight--; settled++;
+      pump();
+    }
+    fetch(f.u, { credentials: "same-origin", signal: ctrl && ctrl.signal })
+      .then(function (r) {
+        if (!r.ok) throw new Error("http " + r.status);
+        // Refine this file's weight with the server's real Content-Length.
+        const len = parseInt(r.headers.get("Content-Length"), 10);
+        const size = (isFinite(len) && len > 0) ? len : (f.s || 0);
+        if (!r.body || !r.body.getReader) return r.blob();   // no streaming support
+        const reader = r.body.getReader();
+        const chunks = [];
+        let received = 0;
+        return (function step() {
+          return reader.read().then(function (res) {
+            if (res.done) return new Blob(chunks);
+            chunks.push(res.value);
+            received += res.value.length;
+            got[i] = Math.min(received, size || received);   // byte-accurate progress
+            report();
+            return step();
+          });
+        })();
       })
-      .then(function (man) {
-        if (man) {
-          (man.images || []).forEach(function (u) { queue.push({ url: base + u, kind: "image" }); });
-          (man.audio  || []).forEach(function (u) { queue.push({ url: base + u, kind: "audio" }); });
+      .then(function (blob) {
+        // Only flipbook media becomes blob: URLs; game files are cache-warmed
+        // (an iframe cannot use its parent's blob URLs).
+        if (blob && f.g === "fb" && (f.t === "video" || f.t === "audio")) {
+          try { preloadedBlob[f.u] = URL.createObjectURL(blob); } catch (_) {}
         }
         done();
       })
-      .catch(function () { done(); });
+      .catch(done);                          // error/timeout/abort → done, original src stays
   }
-
   function pump() {
-    if (!queue.length) { warmDocs(0); return; }        // assets done → warm the HTML documents
-    const kind = queue[0].kind;
-    const max  = kind === "audio" ? 2 : 3;
-    const batch = [];
-    while (batch.length < max && queue.length && queue[0].kind === kind) batch.push(queue.shift());
-    Promise.all(batch.map(function (it) { return prefetch(it.url); }))
-      .then(function () { idle(pump); });
+    while (inFlight < CONCURRENCY && cursor < queue.length) startOne(queue[cursor++]);
+    if (settled === queue.length) { clearTimeout(overallTimer); finish(); }
   }
-
-  /* Chrome keys subframe DOCUMENT loads into their own HTTP-cache partition
-     (an is-subframe flag on the cache key), so the fetch() of index.html above
-     can never warm the game iframe's actual navigation — landing would still
-     re-download the HTML. Warm it with a hidden SANDBOXED iframe instead:
-     `sandbox` without allow-scripts parses the document (and its
-     parser-visible subresources, all cache hits by now) into exactly the right
-     partition while the game's JS — and therefore its audio autoplay — can
-     never run. Each warm frame is removed as soon as it has loaded. */
-  let docsWarmed = false;
-  function warmDocs(i) {
-    if (i === 0) { if (docsWarmed) return; docsWarmed = true; }
-    if (i >= gamePages.length) return;
-    const f = document.createElement("iframe");
-    f.setAttribute("sandbox", "");                     // no scripts → boots nothing, plays nothing
-    f.setAttribute("aria-hidden", "true");
-    f.tabIndex = -1;
-    f.style.cssText = "position:absolute;left:-9999px;top:-9999px;width:2px;height:2px;border:0;visibility:hidden;pointer-events:none;";
-    let done = false;
-    const fin = function () {
-      if (done) return; done = true;
-      if (f.parentNode) f.parentNode.removeChild(f);
-      idle(function () { warmDocs(i + 1); });
-    };
-    f.onload = function () { setTimeout(fin, 500); };  // small grace for late subresources
-    f.onerror = fin;
-    setTimeout(fin, 20000);                            // safety net — never leave a warm frame behind
-    f.src = gamePages[i].src;
-    document.body.appendChild(f);
-  }
-
-  // Sequential per game so LBD 1 (the earlier page) is fully queued first.
-  function start(i) {
-    if (i >= gamePages.length) { idle(pump); return; }
-    enqueueGame(gamePages[i], function () { start(i + 1); });
-  }
-  function kickoff() { idle(function () { start(0); }); }
-  if (document.readyState === "complete") kickoff();
-  else window.addEventListener("load", kickoff, { once: true });
+  pump();
 })();
 
 let opened = false;      // has the cover been opened?
@@ -682,6 +721,16 @@ function renderLeaves() {
   leaves.forEach(function (leaf, i) {
     if (i < flipped) leaf.classList.add("flipped");
     else             leaf.classList.remove("flipped");
+    /* GPU WINDOWING: every leaf is a composited layer (3D transform +
+       will-change), and 13 full-viewport layers overflow the GPU texture
+       budget on real machines — the browser then EVICTS textures and pages
+       intermittently paint BLANK even though devtools looks clean. Only the
+       current spread's neighbourhood stays rendered; every leaf that is
+       guaranteed occluded gets visibility:hidden + will-change:auto
+       (.gpu-parked) so its layer memory is actually released. Re-runs on
+       every navigation (renderLeaves is called by every flip/resize/reset). */
+    const near = Math.abs(i - flipped) <= 1 || leaf.classList.contains("flipping");
+    leaf.classList.toggle("gpu-parked", !near);
   });
   updateZ();
 }
@@ -703,6 +752,53 @@ function playVideoNow(v) {
     const p = v.play();
     if (p && p.catch) p.catch(function () { v.muted = true; v.play().catch(function () {}); });
   } catch (_) {}
+}
+
+/* Shared end-of-page-media gate — reached by 'ended', by 'error', and by the
+   refreshMedia watchdog. Internal guards make it idempotent, so multiple
+   paths firing is harmless. */
+function pageMediaReveal(page) {
+  if (!opened || !ready || lbdFullscreen || flipped >= totalPages - 1) return;
+  if (page !== pages[flipped]) return;                        // stale — page changed
+  if (page.game === "ponds") {
+    if (pondEl && pondEl.classList.contains("show")) return;  // already revealed (don't reset mid-game)
+    startPondGame();
+    return;
+  }
+  if (!armBlink) return;                     // already cued for this visit
+  armBlink = false;                          // one tutorial per page arrival
+  // schedule the hand-nudge tutorial 5s AFTER the video ends (then it repeats
+  // while idle, and stops on any interaction)
+  clearTimeout(idleHintTimer);
+  clearTimeout(nudgeHideTimer);
+  idleHintTimer = setTimeout(triggerHint, 5000);
+}
+
+/* WATCHDOG (3rd reveal path): re-armed on every page arrival for the page's
+   own duration + 4s grace, so a video that stalls without ever firing
+   'ended'/'error' still releases the gated UI. */
+let pageMediaWatchdog = null;
+function armPageMediaWatchdog(idx) {
+  clearTimeout(pageMediaWatchdog);
+  const page = pages[idx];
+  if (!page || page.type !== "video") return;
+  const leaf = leaves[idx];
+  const v = leaf && leaf.querySelector("video.page-media");
+  if (!v) return;
+  const schedule = function () {
+    clearTimeout(pageMediaWatchdog);
+    const durMs = (isFinite(v.duration) && v.duration > 0) ? v.duration * 1000 : 30000;
+    pageMediaWatchdog = setTimeout(function () {
+      if (flipped !== idx || v.ended) return;  // page changed / finished naturally
+      pageMediaReveal(page);
+    }, durMs + 4000);
+  };
+  schedule();                                  // arm now (30s default if duration unknown)
+  if (!(isFinite(v.duration) && v.duration > 0)) {
+    v.addEventListener("loadedmetadata", function () {
+      if (flipped === idx) schedule();         // re-arm with the real duration
+    }, { once: true });
+  }
 }
 
 /* Buffer ONE page's video on demand (only the current + next page are ever
@@ -770,12 +866,8 @@ function refreshMedia() {
       playVideoNow(v);                          // no delay → instant
     }
   }
-  const bub = cur && cur.querySelector(".bubble");
-  if (bub && !bub.dataset.revealed) {           // reveal once — "for one time"
-    bub.dataset.revealed = "1";
-    bub.classList.add("revealed");
-  }
   updateLbdOverlay();                           // show/hide the embedded LBD game
+  armPageMediaWatchdog(idx);                    // 3rd reveal path for media-gated UI (re-armed per page)
   // Right-side page stack shrinks toward the end: 3 sheets → … → 0 on the last page.
   if (pageStackEl) pageStackEl.dataset.count = String(Math.max(0, Math.min(3, totalPages - 1 - flipped)));
   // Restart the idle → page-turn-hint countdown for the page we've just landed on
@@ -885,6 +977,8 @@ function runOpenSequence() {
 }
 function openBook() {
   console.log("[The Story Night] openBook() called — opened was:", opened);
+  if (!bootDone) return;   // start is gated behind the loading bar — keyboard and
+                           // programmatic opens wait for 100% just like the tap does
   if (opened) return;
   opened = true;
   enterFullscreen();          // Play tap is a user gesture → allowed to go fullscreen
