@@ -714,6 +714,46 @@
      (assets/play-button.webp). Sits low-centre; tapping it opens the book.
      Size is bumped a touch above the old disc so the gold ring lands at the
      same visual diameter (the artwork carries a little bubble margin). */
+  /* ---- Boot preloader: themed loading bar that stands in for Play --------
+     Sits exactly where the Play button lands; gold fill on dark leather to
+     match the cover. The bar is removed (and Play pops in) at 100%. */
+  .boot-loader {
+    position: absolute; left: 50%; top: 76%; transform: translate(-50%, -50%);
+    z-index: 2; width: clamp(190px, 34%, 340px);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    pointer-events: none;
+    transition: opacity 380ms ease;
+  }
+  .boot-loader.done { opacity: 0; }
+  .boot-track {
+    width: 100%; height: clamp(12px, 1.9vh, 18px); border-radius: 999px;
+    background: rgba(24, 14, 4, 0.62);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,0.55), 0 1px 0 rgba(255,235,180,0.18);
+    border: 2px solid rgba(246, 184, 30, 0.45);
+    overflow: hidden;
+  }
+  .boot-fill {
+    width: 0%; height: 100%; border-radius: inherit;
+    background: linear-gradient(180deg, #ffe08a 0%, #f6b81e 55%, #d99a10 100%);
+    box-shadow: 0 0 10px rgba(246, 184, 30, 0.65);
+    transition: width 200ms linear;             /* smooth but honest — width only grows */
+  }
+  .boot-pct {
+    font-family: var(--font-head); font-weight: 600;
+    font-size: clamp(13px, 1.9vw, 18px); letter-spacing: 0.6px;
+    color: #ffe9b0; text-shadow: 0 2px 4px rgba(24, 14, 4, 0.8);
+  }
+  /* Play stays fully out of the way (and untappable) until preload completes… */
+  .play-btn.boot-hidden { opacity: 0 !important; visibility: hidden; pointer-events: none; }
+  /* …then pops in. Base opacity is explicit so reduced-motion (animation:none)
+     can never leave the button invisible. */
+  .play-btn.boot-pop { opacity: 1; animation: playPop 480ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+  @keyframes playPop {
+    from { opacity: 0; transform: translate(-50%, -50%) scale(0.55); }
+    60%  { opacity: 1; transform: translate(-50%, -50%) scale(1.09); }
+    to   { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
+
   .play-btn {
     position: absolute; left: 50%; top: 76%; transform: translate(-50%, -50%);
     z-index: 2;                                 /* above the full-bleed artwork */
@@ -907,7 +947,7 @@
   /* While the game is full screen, get the book chrome out of the way. */
   body.lbd-fullscreen .corner-arrow,
   body.lbd-fullscreen .home-btn,
-  body.lbd-fullscreen .toolbar { display: none !important; }
+  body.lbd-fullscreen .arrow { display: none !important; }
 
   /* ---- Speech bubble (SVG) --------------------------------------------------
      A white comic bubble with a black outline + purple neon glow and a tail,
@@ -1013,20 +1053,11 @@
   .arrow.prev { left: clamp(6px, 3vw, 34px); } .arrow.next { right: clamp(6px, 3vw, 34px); }
   body.is-open .arrow { display: flex; }
 
-  /* Fixed at the bottom-centre (out of the column flow) so the book can sit dead-
-     centre in the viewport instead of being pushed up by this row. */
-  .toolbar { position: fixed; left: 50%; bottom: clamp(2px, 0.6vh, 8px);
-             transform: translateX(-50%); z-index: 650; margin: 0;
-             display: flex; align-items: center; gap: 14px;
-             font-family: var(--font-head); font-weight: 500; }
-  .progress { background: rgba(255,255,255,0.82); padding: 6px 16px; border-radius: 999px;
-              box-shadow: 0 4px 12px rgba(0,0,0,0.1); color: var(--ink); cursor: default;
-              font-size: clamp(14px, 2vw, 18px); min-width: 108px; text-align: center; }
-
   /* Respect users who prefer less motion */
   @media (prefers-reduced-motion: reduce) {
     .book-float { animation: none; } .scene { animation: none; }
     .play-btn { animation: none; filter: drop-shadow(0 8px 12px rgba(45,28,6,0.45)) drop-shadow(0 0 7px rgba(246,184,30,0.4)); }
+    .play-btn.boot-pop { animation: none; }   /* base opacity:1 keeps it visible */
     .book.open .cover { animation-duration: 420ms; }
     .book.open .cover .front .curl, body.is-open .cover-cast { animation-duration: 420ms; }
     :root { --flip-ms: 260ms; --cover-ms: 340ms; }
