@@ -145,10 +145,11 @@
      corners (which keeps turn.js's hover page-curl working on every corner). */
   /* Bare arrow icons — NO circle: no background fill, no box-shadow, no border,
      no rounded pill. Only the arrow glyph shows, same position/size, clickable. */
-  /* Flip arrows OUTSIDE the book, fixed at the viewport's bottom corners. */
+  /* Flip arrows OUTSIDE the book, fixed at the viewport's bottom corners.
+     Sized generously (~2× the old 52-70px) — small fingers need a big target. */
   .corner-arrow {
-    position: fixed; bottom: clamp(-16px, -0.9vh, -6px); z-index: 700;  /* nudged a bit lower */
-    width: clamp(52px, 6vw, 70px); height: clamp(52px, 6vw, 70px);
+    position: fixed; bottom: clamp(-10px, -0.5vh, -2px); z-index: 700;
+    width: clamp(84px, 10vw, 124px); height: clamp(84px, 10vw, 124px);
     border: none; background: none; color: #5f3f12;           /* deep warm brown: reads on the light sand */
     filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75)) drop-shadow(0 2px 6px rgba(120,80,20,0.4)); /* light halo for legibility */
     display: none; align-items: center; justify-content: center;
@@ -160,8 +161,9 @@
   /* HOME button — top-right, deep warm brown like the arrows. JS toggles .show (only
      while reading; hidden on the cover, the last page and the end). */
   .home-btn {
-    position: fixed; top: clamp(2px, 0.6vh, 8px); right: clamp(8px, 1.6vw, 22px); z-index: 720;
-    width: clamp(40px, 4.6vw, 56px); height: clamp(40px, 4.6vw, 56px);
+    position: fixed; top: clamp(-12px, -0.9vh, -4px); right: clamp(8px, 1.6vw, 22px); z-index: 720;  /* lifted so the house clears the book corner */
+    /* Same size as the corner page-turn arrows — one consistent, kid-sized target. */
+    width: clamp(84px, 10vw, 124px); height: clamp(84px, 10vw, 124px);
     border: none; background: none; color: #5f3f12;
     filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75)) drop-shadow(0 2px 6px rgba(120,80,20,0.4));
     display: none; align-items: center; justify-content: center;
@@ -172,7 +174,7 @@
   .home-btn:hover  { transform: scale(1.1); }
   .home-btn:active { transform: scale(0.9); }
   .home-btn:focus, .home-btn:focus-visible { outline: none; }
-  .home-btn svg { width: 92%; height: 92%; }
+  .home-btn svg { width: 65%; height: 65%; }   /* visual weight matched to the arrow glyphs (62%) */
 
   /* While the viewport is actively resizing / the resolution is changing, freeze
      the page-turn transitions so the book can't appear to auto-flip (JS adds
@@ -190,7 +192,7 @@
   .corner-arrow[disabled] { opacity: 0.22; pointer-events: none; }
   .corner-arrow.back { left: clamp(12px, 2.5vw, 34px); }
   .corner-arrow.fwd  { right: clamp(12px, 2.5vw, 34px); }
-  .corner-arrow svg  { width: 58%; height: 58%; }
+  .corner-arrow svg  { width: 62%; height: 62%; }
   .corner-arrow.back svg { transform: scaleX(-1); }   /* mirror the forward arrow */
 
   /* ---- Page-turn hint (hand on the RIGHT side of the book) -------------------
