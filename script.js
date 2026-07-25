@@ -287,6 +287,8 @@ function startPondGame() {
   pondEl.classList.add("show");
   pondActiveIdx = 0;
   pondPointAt(0);
+  armInteractionWatchdog();      // count the child's idle time from HERE, not from page arrival
+  updateProgress();              // the video ended but the ponds gate NEXT → keep it hidden
 }
 function pondPlayVoice(src, onEnd) {
   pondStopVoice();
@@ -326,6 +328,7 @@ function onPondClick(i) {
   if (!pondEl || !pondEl.classList.contains("show")) return;
   if (pondDone) { pondPlayTing(); return; }        // game over → every tap goes "ting"
   if (i !== pondActiveIdx) return;                 // only the highlighted pond responds
+  armInteractionWatchdog();                        // real progress → restart the escape-hatch timer
   pondHits.forEach(function (b) { b.classList.remove("active"); });   // lock while the voice plays
   pondHand.classList.remove("show");               // hide the hand while the voice plays
   pondImg.src = "assets/" + (i + 2) + ".webp";     // NEW image on tap (pink → 2.webp, etc.)
@@ -334,6 +337,8 @@ function onPondClick(i) {
    pondPlayVoice(POND_VOICES[i], function () {      // ...THEN the colour voice-over; when it ENDS...
     if (last) {
       pondDone = true;                             // finished: no hand; further taps play "ting"
+      clearTimeout(interactionWatchdog);
+      updateProgress();                            // interaction done → the NEXT arrow appears
       pondHits.forEach(function (b) { b.classList.add("active"); });
       // pond game over → now guide the page turn: show the flip tutorial after 5s
       clearTimeout(idleHintTimer);
@@ -378,6 +383,7 @@ let lbdFullscreen = false;   // is the overlay expanded to full screen right now
 let lbdStarted    = false;   // has the child tapped Start at least once this visit?
 let lbdWasOn      = false;   // was the overlay showing on the previous refresh?
 let lbdExiting    = false;   // guard so "complete" only advances once
+let lbdDone       = false;   // has THIS visit's game reported "complete"? (gates NEXT)
 
 // Load the CURRENT lbd page's game into the iframe on demand (never on flipbook
 // boot — it's heavy). Its poster is shown as the frame backdrop while it loads so
@@ -456,6 +462,8 @@ function updateLbdOverlay() {
 function exitLbd() {
   if (lbdExiting) return;
   lbdExiting = true;
+  lbdDone = true;                         // interaction finished → NEXT is allowed again
+  updateProgress();
   setLbdFullscreen(false);                // shrink the game back out of full screen
   setTimeout(function () {
     lbdExiting = false;
@@ -473,7 +481,11 @@ window.addEventListener("message", function (e) {
   const d = e && e.data;
   if (!d) return;
   const canonical = d.source === "lbd";
-  if (canonical && d.type === "lbd-start") { lbdStarted = true; setLbdFullscreen(true); }
+  if (canonical && d.type === "lbd-start") {
+    lbdStarted = true;
+    armInteractionWatchdog();          // the child is playing → restart the escape-hatch timer
+    setLbdFullscreen(true);
+  }
   else if ((canonical && d.type === "lbd-complete") ||
            d.type === "GAME_COMPLETE" || d.type === "FISH_MIXUP_NEXT") {
     exitLbd();
@@ -846,8 +858,12 @@ function refreshMedia() {
   if (idx !== lastMediaIdx) {                  // NEW page arrival (incl. revisits)
     lastMediaIdx = idx;
     armBlink = true;                           // arm the video-end blink once per page
-    // Video pages re-lock NEXT until their video finishes (see pageGateLocked).
+    // Video pages re-lock NEXT until their video finishes (see pageGateLocked),
+    // and interaction pages keep it locked until the pond taps / game are done.
     pageGateLocked = !!(pages[idx] && pages[idx].type === "video");
+    interactionForced = false;                 // fresh page → fresh interaction gate
+    lbdDone = false;                           // each visit must play the game again
+    armInteractionWatchdog();                  // ...but can never be stranded by it
     updateProgress();
   }
   pondReset();                                 // clean the pond mini-game on every page change
@@ -912,7 +928,8 @@ function turnLeaf(leaf) {                 // shared flip visuals + timing
 function goNext() {
   if (!opened || !ready || animating) return;   // wait until the cover has fully opened
   if (lbdFullscreen) return;                     // game is fullscreen mid-play (keyboard would flip the book underneath it)
-  if (pageGateLocked) return;                    // this page's video hasn't finished yet (buttons, keys, everything waits)
+  if (forwardLocked()) return;                   // video still playing, or this page's interaction isn't finished
+                                                 // (buttons, keys, drag — everything waits)
   if (flipped >= totalPages - 1) return;         // already on the LAST page (THE END)
   animating = true;
   const leaf = leaves[flipped];                  // the page to turn
@@ -940,14 +957,58 @@ function unlockPageGate() {
   pageGateLocked = false;
   updateProgress();                         // light the forward arrows back up
 }
+
+/* INTERACTION gate: some pages ask the child to DO something once the video is
+   over — tap the four ponds, or play an embedded LBD game. NEXT stays hidden
+   until that interaction is finished. Escape hatch: armInteractionWatchdog()
+   force-releases it if the interaction can't be completed (stalled voice-over,
+   a game that never posts "complete"), so nobody is ever stranded. */
+let interactionForced = false;             // watchdog released this page's interaction
+function pageInteractionPending() {
+  if (interactionForced) return false;
+  const page = pages[flipped];
+  if (!page) return false;
+  if (page.game === "ponds") return !pondDone;      // all four ponds tapped?
+  if (page.type === "lbd")   return !lbdDone;       // game reported "complete"?
+  return false;
+}
+// One place that answers "may the reader go forward yet?" — used by the arrows,
+// the keyboard and the drag-to-turn gesture alike.
+function forwardLocked() { return pageGateLocked || pageInteractionPending(); }
+
+const PONDS_GRACE_MS   = 60000;    // no pond progress for 60s → release NEXT
+const LBD_START_GRACE  = 45000;    // game never even started (iframe failed?) → release NEXT
+const LBD_GRACE_MS     = 240000;   // started but not finished after 4min → release NEXT
+                                   // (harmless mid-game: the arrows are hidden while it's fullscreen)
+let interactionWatchdog = null;
+function armInteractionWatchdog() {
+  clearTimeout(interactionWatchdog);
+  const page = pages[flipped];
+  if (!page || interactionForced) return;
+  const ms = page.game === "ponds" ? PONDS_GRACE_MS
+           : page.type === "lbd"   ? (lbdStarted ? LBD_GRACE_MS : LBD_START_GRACE) : 0;
+  if (!ms) return;
+  const idx = flipped;
+  interactionWatchdog = setTimeout(function () {
+    if (flipped !== idx || !pageInteractionPending()) return;
+    interactionForced = true;
+    updateProgress();                       // reveal NEXT so the story can go on
+  }, ms);
+}
+
 function updateProgress() {
   // HOME button appears as soon as the cover OPENS (not after the open finishes) —
   // hidden on the cover and on the last page (THE END, which has its own Replay).
   if (homeBtn) homeBtn.classList.toggle("show", opened && flipped < totalPages - 1);
-  prevBtn.disabled = flipped <= 0;
-  nextBtn.disabled = flipped >= totalPages - 1 || pageGateLocked;
-  if (cornerPrev) cornerPrev.disabled = !ready || flipped <= 0;             // grey the back corner at page 1
-  if (cornerNext) cornerNext.disabled = !ready || flipped >= totalPages - 1 || pageGateLocked; // greyed until the video ends
+  const backOff = !ready || flipped <= 0;                              // page 1 → no back arrow at all
+  const fwdOff  = !ready || flipped >= totalPages - 1 || forwardLocked();
+  prevBtn.disabled = backOff;
+  nextBtn.disabled = fwdOff;
+  if (cornerPrev) cornerPrev.disabled = backOff;   // HIDDEN (css) on page 1
+  if (cornerNext) {
+    cornerNext.disabled = fwdOff;                  // HIDDEN until the video + interaction are done
+    if (fwdOff) cornerNext.classList.remove("blink");   // never blink an invisible arrow
+  }
 }
 
 /* ---- Fullscreen: go FULLSCREEN when the book opens (the Play tap is the user
@@ -1045,7 +1106,8 @@ function resetToStart() {
     lbdStage.setAttribute("aria-hidden", "true");
     document.body.classList.remove("lbd-fullscreen");
   }
-  resetLbd(); lbdWasOn = false;
+  resetLbd(); lbdWasOn = false; lbdDone = false;
+  pondReset(); interactionForced = false;      // interaction gates back to their locked state
   if (homeBtn) homeBtn.classList.remove("show");
   updateProgress();                            // hides the progress read-out (not opened)
 }
@@ -1058,6 +1120,7 @@ function closeBookToCover(afterReset) {
   ready = false;                               // block flips during the close
   clearTimeout(_openTimer);
   clearTimeout(_homeTimer);
+  clearTimeout(interactionWatchdog);           // no stale interaction timer across a close
   hideFlipHint(); clearTimeout(idleHintTimer); clearTimeout(nudgeHideTimer);
   if (cornerNext) cornerNext.classList.remove("blink");
   if (homeBtn) homeBtn.classList.remove("show");
@@ -1168,7 +1231,7 @@ if (homeBtn) homeBtn.addEventListener("click", function (e) { e.stopPropagation(
     const dx = e.clientX - startX, dy = e.clientY - startY;
     if (!decided) {
       if (Math.abs(dx) < DECIDE || Math.abs(dx) <= Math.abs(dy)) return;   // wait for a clear horizontal drag
-      if (dx < 0 && flipped < totalPages - 1 && !pageGateLocked) { dir = 1;  leaf = leaves[flipped]; }  // forward (only once the video ended)
+      if (dx < 0 && flipped < totalPages - 1 && !forwardLocked()) { dir = 1;  leaf = leaves[flipped]; }  // forward (only once the video + interaction are done)
       else if (dx > 0 && flipped > 0)         { dir = -1; leaf = leaves[flipped - 1]; } // turn back
       else { dragging = false; return; }                  // nothing to turn that way
       decided = true;
@@ -1508,7 +1571,7 @@ function triggerHint() {
   if (!canShowHint()) { idleHintTimer = setTimeout(triggerHint, NUDGE_GAP_MS); return; }
   showFlipHint();
   peekFlip();
-  if (cornerNext) cornerNext.classList.add("blink");
+  if (cornerNext && !cornerNext.disabled) cornerNext.classList.add("blink");   // don't blink a hidden arrow
   clearTimeout(nudgeHideTimer);
   nudgeHideTimer = setTimeout(function () {
     hideFlipHint();

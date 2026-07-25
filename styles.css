@@ -189,7 +189,13 @@
      around the arrow. (Flipping still works via keys, drag, and the arrows.) */
   .corner-arrow:focus,
   .corner-arrow:focus-visible { outline: none; box-shadow: none; }
-  .corner-arrow[disabled] { opacity: 0.22; pointer-events: none; }
+  /* DISABLED = fully INVISIBLE (it used to stay faded but visible, because
+     `body.is-open .corner-arrow` above outranks a plain `[disabled]` rule).
+     So: NO back arrow on page 1, and the forward arrow only appears once the
+     page's video AND its interaction (pond taps / embedded game) are finished.
+     It fades in/out with the 400ms opacity transition already on .corner-arrow. */
+  .corner-arrow[disabled],
+  body.is-open .corner-arrow[disabled] { opacity: 0; pointer-events: none; }
   .corner-arrow.back { left: clamp(12px, 2.5vw, 34px); }
   .corner-arrow.fwd  { right: clamp(12px, 2.5vw, 34px); }
   .corner-arrow svg  { width: 62%; height: 62%; }
