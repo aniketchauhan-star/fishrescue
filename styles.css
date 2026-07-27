@@ -34,6 +34,47 @@
     --flip-ease:  cubic-bezier(0.65, 0.00, 0.35, 1);      /* pronounced ease-in + ease-out */
     --cover-ms:   1000ms;                                 /* cover-open duration */
     --cover-ease: cubic-bezier(0.34, 1.56, 0.64, 1);      /* springy overshoot   */
+
+    /* -- NAV CONTROL GEOMETRY -------------------------------------------------
+       ONE size scale for every fixed control (Home + both corner arrows). vmin,
+       not vw, so a 1024x768 tablet gets a sensible button instead of an
+       oversized one; the 56px floor keeps it well over the 44px touch minimum. */
+    --nav-btn: clamp(56px, 8vmin, 112px);
+    /* Minimum breathing room around a control — also the gap fitScale() reserves. */
+    --nav-gap: calc(var(--nav-btn) * 0.35);
+
+    /* Notch / rounded-corner / mobile-chrome insets (0 on every desktop). */
+    --safe-t: env(safe-area-inset-top,    0px);
+    --safe-r: env(safe-area-inset-right,  0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-l: env(safe-area-inset-left,   0px);
+
+    /* The book's REAL rendered geometry, published by fitScale() every time the
+       viewport changes. The controls anchor to THESE instead of to vw/vh, which
+       is what used to let them drift onto the book on non-16:9 screens.
+       --book-*  = the scaled book's size and its edges, in px from the viewport's
+                   top-left corner.
+       --gut-*   = the CLEAR distance between that edge of the book and the
+                   matching viewport edge, i.e. the space a control lives in.
+       Fallbacks only ever apply if fitScale() failed to run at all. */
+    --book-w: 0px;      --book-h: 0px;
+    --book-left: 0px;   --book-right: 0px;
+    --book-top: 0px;    --book-bottom: 0px;
+    --gut-left:   calc(var(--nav-btn) + var(--nav-gap));
+    --gut-right:  calc(var(--nav-btn) + var(--nav-gap));
+    --gut-top:    calc(var(--nav-btn) + var(--nav-gap));
+    --gut-bottom: calc(var(--nav-btn) + var(--nav-gap));
+
+    /* ONE shared placement formula, written out once per edge: park the control
+       in the MIDDLE of that gutter, measured from the inner edge of the safe
+       area. fitScale() guarantees every gutter is at least
+       safe-inset + --nav-btn + --nav-gap, so a control is ALWAYS fully on-screen
+       AND always at least --nav-gap/2 clear of the book — no negative offsets,
+       no clipping, and the book's corners stay free for the page-curl hover. */
+    --nav-top:    calc(var(--safe-t) + (var(--gut-top)    - var(--safe-t) - var(--nav-btn)) / 2);
+    --nav-right:  calc(var(--safe-r) + (var(--gut-right)  - var(--safe-r) - var(--nav-btn)) / 2);
+    --nav-bottom: calc(var(--safe-b) + (var(--gut-bottom) - var(--safe-b) - var(--nav-btn)) / 2);
+    --nav-left:   calc(var(--safe-l) + (var(--gut-left)   - var(--safe-l) - var(--nav-btn)) / 2);
   }
 
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -67,8 +108,11 @@
     width: 100%; min-height: 100svh;
     display: flex; flex-direction: column;
     align-items: center; justify-content: center;
-    gap: clamp(10px, 2.4vh, 24px);
+    gap: clamp(10px, 2.4vh, 24px);      /* vh fallback… */
+    gap: clamp(10px, 2.4dvh, 24px);     /* …dvh where supported, so a collapsing
+                                           mobile URL bar can't shift the layout */
     padding: clamp(8px, 2vh, 24px);
+    padding: clamp(8px, 2dvh, 24px);
     animation: sceneIn 900ms ease both;
   }
   @keyframes sceneIn {
@@ -145,12 +189,17 @@
      corners (which keeps turn.js's hover page-curl working on every corner). */
   /* Bare arrow icons — NO circle: no background fill, no box-shadow, no border,
      no rounded pill. Only the arrow glyph shows, same position/size, clickable. */
-  /* Flip arrows OUTSIDE the book, fixed at the viewport's bottom corners.
+  /* Flip arrows OUTSIDE the book, parked in the BOOK's bottom gutter.
      Sized generously (~2× the old 52-70px) — small fingers need a big target. */
   .corner-arrow {
-    position: fixed; bottom: clamp(-10px, -0.5vh, -2px); z-index: 700;
-    width: clamp(84px, 10vw, 124px); height: clamp(84px, 10vw, 124px);
-    border: none; background: none; color: #5f3f12;           /* deep warm brown: reads on the light sand */
+    position: fixed; z-index: 700;
+    /* Centred in the clear bottom gutter fitScale() reserved (see --nav-bottom).
+       max() with the safe inset is a belt-and-braces floor for the degenerate
+       case of a viewport too small to hold the reservation at all. */
+    bottom: max(var(--safe-b), var(--nav-bottom));
+    width: var(--nav-btn); height: var(--nav-btn);            /* one shared size scale — no per-button px */
+    min-width: 44px; min-height: 44px;                        /* never fall under the 44px touch-target floor */
+    border: none; background: none; padding: 0; color: #5f3f12;  /* deep warm brown: reads on the light sand */
     filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75)) drop-shadow(0 2px 6px rgba(120,80,20,0.4)); /* light halo for legibility */
     display: none; align-items: center; justify-content: center;
     cursor: pointer; opacity: 0;
@@ -158,17 +207,30 @@
   }
   body.is-open .corner-arrow { display: flex; opacity: 0.96; }
 
-  /* HOME button — top-right, deep warm brown like the arrows. JS toggles .show (only
-     while reading; hidden on the cover, the last page and the end). */
+  /* HOME button — top-RIGHT (note: the markup comment used to say top-left), deep
+     warm brown like the arrows. JS toggles .show (only while reading; hidden on
+     the cover, the last page and the end). Parked in the book's TOP gutter, so it
+     clears the book's top-right corner at every aspect ratio instead of only 16:9. */
   .home-btn {
-    position: fixed; top: clamp(-12px, -0.9vh, -4px); right: clamp(8px, 1.6vw, 22px); z-index: 720;  /* lifted so the house clears the book corner */
+    position: fixed; z-index: 720;
+    top:   max(var(--safe-t), var(--nav-top));
+    right: max(var(--safe-r), var(--nav-right));
     /* Same size as the corner page-turn arrows — one consistent, kid-sized target. */
-    width: clamp(84px, 10vw, 124px); height: clamp(84px, 10vw, 124px);
+    width: var(--nav-btn); height: var(--nav-btn);
+    min-width: 44px; min-height: 44px;                        /* 44px touch-target floor */
     border: none; background: none; color: #5f3f12;
     filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75)) drop-shadow(0 2px 6px rgba(120,80,20,0.4));
     display: none; align-items: center; justify-content: center;
     cursor: pointer; opacity: 0; padding: 0;
     transition: opacity 360ms ease, transform 150ms ease;
+  }
+  /* STRUCTURAL NON-OVERLAP GUARD: on a short viewport, Home (top) and the forward
+     arrow (bottom) share the RIGHT edge with only the book's height between them.
+     Below 620px tall, move Home to the TOP-LEFT so no two controls share an edge
+     and Home sits diagonally opposite the forward arrow — maximum separation.
+     Must come AFTER .home-btn: same specificity, so source order decides. */
+  @media (max-height: 620px) {
+    .home-btn { right: auto; left: max(var(--safe-l), var(--nav-left)); }
   }
   .home-btn.show   { display: flex; opacity: 0.96; }
   .home-btn:hover  { transform: scale(1.1); }
@@ -196,8 +258,10 @@
      It fades in/out with the 400ms opacity transition already on .corner-arrow. */
   .corner-arrow[disabled],
   body.is-open .corner-arrow[disabled] { opacity: 0; pointer-events: none; }
-  .corner-arrow.back { left: clamp(12px, 2.5vw, 34px); }
-  .corner-arrow.fwd  { right: clamp(12px, 2.5vw, 34px); }
+  /* Horizontally: centred in the book's LEFT / RIGHT gutter (same formula as the
+     vertical placement above), so each arrow is clear of the book on BOTH axes. */
+  .corner-arrow.back { left:  max(var(--safe-l), var(--nav-left));  }
+  .corner-arrow.fwd  { right: max(var(--safe-r), var(--nav-right)); }
   .corner-arrow svg  { width: 62%; height: 62%; }
   .corner-arrow.back svg { transform: scaleX(-1); }   /* mirror the forward arrow */
 
@@ -320,8 +384,10 @@
   .replay-btn:focus, .replay-btn:focus-visible { outline: none; }
   .replay-btn svg { width: clamp(26px, 2.6vw, 34px); height: clamp(26px, 2.6vw, 34px); fill: #3a2408; }
 
-  /* The old fixed side-arrows are replaced by the corner arrows above. */
-  .arrow { display: none !important; }
+  /* (The old fixed side-arrow circles .arrow.prev / .arrow.next are GONE — markup,
+     styles and JS. They were a second, duplicate prev/next control set kept alive
+     only by a `display:none !important` override. The .corner-arrow pair above is
+     now the single source of truth for page navigation.) */
 
   /* Soft drop shadow on the "floor" beneath the book — grows as it opens */
   .floor-shadow {
@@ -982,30 +1048,16 @@
   }
   /* While the game is full screen, get the book chrome out of the way. */
   body.lbd-fullscreen .corner-arrow,
-  body.lbd-fullscreen .home-btn,
-  body.lbd-fullscreen .arrow { display: none !important; }
+  body.lbd-fullscreen .home-btn { display: none !important; }
 
   /* (Speech-bubble styles removed — no page config used them and the PNG
      bubble artwork was never shipped. Restore from git history with real art.) */
 
   /* ==========================================================================
-     CONTROLS  —  arrows, progress read-out, mute toggle
+     CONTROLS  —  every fixed control (.home-btn + the .corner-arrow pair) is
+     defined once, near the top of this file, off the --nav-* token scale. The
+     mid-height .arrow circles that used to live here are removed.
      ========================================================================== */
-  .arrow {
-    position: fixed; top: 50%; transform: translateY(-50%);
-    width: clamp(42px, 6vw, 60px); height: clamp(42px, 6vw, 60px);
-    border: none; border-radius: 50%; background: rgba(255,255,255,0.85);
-    box-shadow: 0 6px 16px rgba(0,0,0,0.18);
-    font-size: clamp(20px, 3vw, 30px); color: var(--cover-2);
-    cursor: pointer; z-index: 700; display: none;
-    align-items: center; justify-content: center;
-    transition: transform 140ms ease, background 140ms ease, opacity 200ms ease;
-  }
-  .arrow:hover  { background: #fff; transform: translateY(-50%) scale(1.08); }
-  .arrow:active { transform: translateY(-50%) scale(0.94); }
-  .arrow:disabled { opacity: 0.3; cursor: default; }
-  .arrow.prev { left: clamp(6px, 3vw, 34px); } .arrow.next { right: clamp(6px, 3vw, 34px); }
-  body.is-open .arrow { display: flex; }
 
   /* Respect users who prefer less motion */
   @media (prefers-reduced-motion: reduce) {
