@@ -365,7 +365,8 @@ const hint       = document.getElementById("hint");
 const cornerPrev  = document.getElementById("cornerPrev");
 const cornerNext  = document.getElementById("cornerNext");
 const replayBtn   = document.getElementById("replayBtn");   // lives on the THE END page (built above)
-const homeBtn     = document.getElementById("homeBtn");
+// (No #homeBtn — the Home button is removed. Replay on THE END page is the only
+// route back to the front cover; it shares closeBookToCover() below.)
 
 /* ==========================================================================
    LBD OVERLAY  —  the Stairway Shuffle game embedded as one page.
@@ -710,7 +711,7 @@ let animating = false;   // guard so a new turn can't start mid-flip
 const FLIP_MS = 1150;    // keep in sync with --flip-ms in styles.css
 const COVER_OPEN_MS = 6000;  // keep in sync with the coverOpen animation in styles.css
 const CLOSE_SETTLE_MS = 560;  // keep in sync with the bookSettle animation in styles.css
-const COVER_CLOSE_MS  = 2000; // Home/Replay: cover swings shut (reverse open); sync with coverClose in styles.css
+const COVER_CLOSE_MS  = 2000; // Replay: cover swings shut (reverse open); sync with coverClose in styles.css
 let _openTimer = null;   // pending "cover finished opening" timer
 let _homeTimer = null;   // pending "cover finished closing → back to the cover" timer
 
@@ -1011,7 +1012,7 @@ function goPrev() {
    video finishes. Re-armed on every page arrival (refreshMedia). Unlocked by
    pageMediaReveal — which fires from THREE paths ('ended', 'error', and the
    duration+grace watchdog), so a broken/stalled video can never trap the
-   reader. Back and Home are never locked. */
+   reader. Back is never locked. */
 let pageGateLocked = false;
 function unlockPageGate() {
   if (!pageGateLocked) return;
@@ -1058,9 +1059,6 @@ function armInteractionWatchdog() {
 }
 
 function updateProgress() {
-  // HOME button appears as soon as the cover OPENS (not after the open finishes) —
-  // hidden on the cover and on the last page (THE END, which has its own Replay).
-  if (homeBtn) homeBtn.classList.toggle("show", opened && flipped < totalPages - 1);
   const backOff = !ready || flipped <= 0;                              // page 1 → no back arrow at all
   const fwdOff  = !ready || flipped >= totalPages - 1 || forwardLocked();
   if (cornerPrev) cornerPrev.disabled = backOff;   // HIDDEN (css) on page 1
@@ -1072,7 +1070,7 @@ function updateProgress() {
 
 /* ---- Fullscreen: go FULLSCREEN when the book opens (the Play tap is the user
    gesture the Fullscreen API requires) and LEAVE fullscreen when back at the
-   cover (Home / Replay). Applies on every screen; silently no-ops where the
+   cover (Replay). Applies on every screen; silently no-ops where the
    browser blocks it (e.g. iPhone Safari can't fullscreen arbitrary elements). */
 function enterFullscreen() {
   try {
@@ -1137,8 +1135,8 @@ function openBook() {
 }
 
 /* ---- Reset the whole book to the START SCREEN: the CLOSED FRONT COVER + Play
-   button, exactly like a fresh load (so tapping Play reads from the top). Shared
-   by Replay and Home (called once the closing swing has finished). --------- */
+   button, exactly like a fresh load (so tapping Play reads from the top). Called
+   by Replay, once the closing swing has finished. ------------------------- */
 function resetToStart() {
   exitFullscreen();           // back at the cover → leave fullscreen
   ready = false; opened = false; flipped = 0;
@@ -1167,14 +1165,12 @@ function resetToStart() {
   }
   resetLbd(); lbdWasOn = false; lbdDone = false;
   pondReset(); interactionForced = false;      // interaction gates back to their locked state
-  if (homeBtn) homeBtn.classList.remove("show");
   updateProgress();                            // hides the progress read-out (not opened)
 }
 
 /* ---- CLOSE THE BOOK: the cover swings SHUT — the exact REVERSE of the opening
-   hinge (cover −180 → 0) — and the book lands on the front cover. Shared by HOME
-   (while reading) and REPLAY (from THE END page). `afterReset` runs once we're
-   back on the cover. ------------------------------------------------------ */
+   hinge (cover −180 → 0) — and the book lands on the front cover. Driven by
+   REPLAY (from THE END page). `afterReset` runs once we're back on the cover. */
 function closeBookToCover(afterReset) {
   ready = false;                               // block flips during the close
   clearTimeout(_openTimer);
@@ -1182,7 +1178,6 @@ function closeBookToCover(afterReset) {
   clearTimeout(interactionWatchdog);           // no stale interaction timer across a close
   hideFlipHint(); clearTimeout(idleHintTimer); clearTimeout(nudgeHideTimer);
   if (cornerNext) cornerNext.classList.remove("blink");
-  if (homeBtn) homeBtn.classList.remove("show");
   var v = currentVideo(); if (v) { try { v.pause(); } catch (_) {} }
   // pages back UNDER the cover, so the closing cover sweeps over them
   flipbookEl.style.zIndex = "";
@@ -1209,13 +1204,8 @@ function replayBook() {
   closeBookToCover();
 }
 
-/* ---- HOME: close the book (reverse of the opening swing) and land on the front
-   cover. Only available while reading. ------------------------------------ */
-function goHome() {
-  if (!opened || animating) return;
-  if (!ready) { clearTimeout(_openTimer); resetToStart(); return; }  // tapped mid-open → snap back to the cover
-  closeBookToCover();
-}
+/* (goHome() is gone with the Home button — Replay is the only caller of
+   closeBookToCover() now.) */
 
 /* ==========================================================================
    INPUT  —  tap PLAY to OPEN the cover; once open, drag + corner arrows +
@@ -1247,7 +1237,6 @@ hint.addEventListener("click", function (e) { e.stopPropagation(); if (!opened) 
 cornerPrev.addEventListener("click", function (e) { e.stopPropagation(); goPrev(); this.blur(); });
 cornerNext.addEventListener("click", function (e) { e.stopPropagation(); goNext(); this.blur(); });
 if (replayBtn) replayBtn.addEventListener("click", function (e) { e.stopPropagation(); replayBook(); this.blur(); });
-if (homeBtn) homeBtn.addEventListener("click", function (e) { e.stopPropagation(); goHome(); this.blur(); });
 
 // Page interaction — DRAG TO TURN: grab the page and it follows your cursor,
 // rotating about the spine, then SNAPS to the nearest state when you let go.

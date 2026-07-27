@@ -36,7 +36,7 @@
     --cover-ease: cubic-bezier(0.34, 1.56, 0.64, 1);      /* springy overshoot   */
 
     /* -- NAV CONTROL GEOMETRY -------------------------------------------------
-       ONE size scale for every fixed control (Home + both corner arrows). vmin,
+       ONE size scale for every fixed control (both corner arrows). vmin,
        not vw, so a 1024x768 tablet gets a sensible button instead of an
        oversized one; the 56px floor keeps it well over the 44px touch minimum. */
     --nav-btn: clamp(56px, 8vmin, 112px);
@@ -207,36 +207,12 @@
   }
   body.is-open .corner-arrow { display: flex; opacity: 0.96; }
 
-  /* HOME button — top-RIGHT (note: the markup comment used to say top-left), deep
-     warm brown like the arrows. JS toggles .show (only while reading; hidden on
-     the cover, the last page and the end). Parked in the book's TOP gutter, so it
-     clears the book's top-right corner at every aspect ratio instead of only 16:9. */
-  .home-btn {
-    position: fixed; z-index: 720;
-    top:   max(var(--safe-t), var(--nav-top));
-    right: max(var(--safe-r), var(--nav-right));
-    /* Same size as the corner page-turn arrows — one consistent, kid-sized target. */
-    width: var(--nav-btn); height: var(--nav-btn);
-    min-width: 44px; min-height: 44px;                        /* 44px touch-target floor */
-    border: none; background: none; color: #5f3f12;
-    filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75)) drop-shadow(0 2px 6px rgba(120,80,20,0.4));
-    display: none; align-items: center; justify-content: center;
-    cursor: pointer; opacity: 0; padding: 0;
-    transition: opacity 360ms ease, transform 150ms ease;
-  }
-  /* STRUCTURAL NON-OVERLAP GUARD: on a short viewport, Home (top) and the forward
-     arrow (bottom) share the RIGHT edge with only the book's height between them.
-     Below 620px tall, move Home to the TOP-LEFT so no two controls share an edge
-     and Home sits diagonally opposite the forward arrow — maximum separation.
-     Must come AFTER .home-btn: same specificity, so source order decides. */
-  @media (max-height: 620px) {
-    .home-btn { right: auto; left: max(var(--safe-l), var(--nav-left)); }
-  }
-  .home-btn.show   { display: flex; opacity: 0.96; }
-  .home-btn:hover  { transform: scale(1.1); }
-  .home-btn:active { transform: scale(0.9); }
-  .home-btn:focus, .home-btn:focus-visible { outline: none; }
-  .home-btn svg { width: 65%; height: 65%; }   /* visual weight matched to the arrow glyphs (62%) */
+  /* (The HOME button is REMOVED — markup, styles and JS. The two .corner-arrow
+     buttons are the only fixed controls left, both in the BOTTOM gutter. The top
+     gutter is still reserved by fitScale() so the book stays vertically CENTRED;
+     reserving only the bottom would push the book off-centre. That also means the
+     short-viewport guard that used to relocate Home is no longer needed — with
+     one control per bottom corner, nothing can share an edge.) */
 
   /* While the viewport is actively resizing / the resolution is changing, freeze
      the page-turn transitions so the book can't appear to auto-flip (JS adds
@@ -627,7 +603,7 @@
     84%  { transform: rotateY(-180.4deg); animation-timing-function: ease-out; }  /* reaches flat + a hair over */
     100% { transform: rotateY(-180deg); }                                          /* tiny settle back (~2-3px) */
   }
-  /* HOME + REPLAY — the cover swings SHUT: the exact reverse of the opening hinge,
+  /* REPLAY — the cover swings SHUT: the exact reverse of the opening hinge,
      closing the book back to the front cover. */
   .book.closing .cover { animation: coverClose 2000ms cubic-bezier(0.5, 0, 0.25, 1) both; }
   @keyframes coverClose {
@@ -647,7 +623,7 @@
     66%  { opacity: 1; }   /* blank board while it swings */
     100% { opacity: 0; }   /* artwork revealed as it lands flat */
   }
-  /* While the book is CLOSING (Home / Replay): keep the current page bright — hide
+  /* While the book is CLOSING (Replay): keep the current page bright — hide
      the dark thickness block that would otherwise snap back over it — and hide the
      turned-page pile in the left margin, so the cover folds cleanly over the page
      with no dark panel and no stray "left page" poking out past the cover. */
@@ -1047,16 +1023,15 @@
     border: 0; display: block; background: #0a0f2d;
   }
   /* While the game is full screen, get the book chrome out of the way. */
-  body.lbd-fullscreen .corner-arrow,
-  body.lbd-fullscreen .home-btn { display: none !important; }
+  body.lbd-fullscreen .corner-arrow { display: none !important; }
 
   /* (Speech-bubble styles removed — no page config used them and the PNG
      bubble artwork was never shipped. Restore from git history with real art.) */
 
   /* ==========================================================================
-     CONTROLS  —  every fixed control (.home-btn + the .corner-arrow pair) is
-     defined once, near the top of this file, off the --nav-* token scale. The
-     mid-height .arrow circles that used to live here are removed.
+     CONTROLS  —  the .corner-arrow pair is the only fixed control set, defined
+     once near the top of this file off the --nav-* token scale. The mid-height
+     .arrow circles and the .home-btn that used to live here are removed.
      ========================================================================== */
 
   /* Respect users who prefer less motion */
