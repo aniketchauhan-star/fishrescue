@@ -359,8 +359,9 @@ const bookPop    = document.getElementById("bookPop");
 const bookFloat  = document.getElementById("bookFloat");
 const cover      = document.getElementById("cover");
 const hint       = document.getElementById("hint");
-const prevBtn    = document.getElementById("prev");
-const nextBtn    = document.getElementById("next");
+// #prev / #next (the duplicate side-arrow circles) are gone — .corner-arrow is
+// the single prev/next control set. Every state they carried (disabled gating,
+// blink) already lived on #cornerPrev / #cornerNext; keyboard nav is on window.
 const cornerPrev  = document.getElementById("cornerPrev");
 const cornerNext  = document.getElementById("cornerNext");
 const replayBtn   = document.getElementById("replayBtn");   // lives on the THE END page (built above)
@@ -713,21 +714,81 @@ const COVER_CLOSE_MS  = 2000; // Home/Replay: cover swings shut (reverse open); 
 let _openTimer = null;   // pending "cover finished opening" timer
 let _homeTimer = null;   // pending "cover finished closing → back to the cover" timer
 
+/* ---- Nav-control metrics probe -------------------------------------------
+   fitScale() has to reserve room for the REAL controls, but every number it
+   needs is defined in styles.css: --nav-btn (the one responsive button size),
+   --nav-gap (the minimum clearance around it) and the four
+   env(safe-area-inset-*) values. None of those can be read from JS directly —
+   getPropertyValue() hands back the unresolved `clamp(...)` / `env(...)` token
+   stream. So a zero-size hidden probe borrows them as margins and padding, and
+   getComputedStyle() gives them back as resolved px. Result: there is exactly
+   ONE definition of each number, and it lives in the stylesheet. */
+const navProbe = document.createElement("div");
+navProbe.setAttribute("aria-hidden", "true");
+navProbe.style.cssText =
+  "position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;" +
+  "margin-top:var(--nav-btn);margin-right:var(--nav-gap);" +
+  "padding-top:env(safe-area-inset-top,0px);padding-right:env(safe-area-inset-right,0px);" +
+  "padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);";
+document.body.appendChild(navProbe);
+
+function navMetrics() {
+  const cs = getComputedStyle(navProbe);
+  const px = function (v, fallback) { const n = parseFloat(v); return isFinite(n) ? n : fallback; };
+  // Fallback mirrors --nav-btn / --nav-gap in styles.css. It should never be
+  // reached — every engine that supports clamp() (which the book already needs)
+  // resolves the probe — it just guarantees a sane book if one ever doesn't.
+  const btn = px(cs.marginTop,
+                 Math.min(112, Math.max(56, 0.08 * Math.min(window.innerWidth, window.innerHeight))));
+  return {
+    btn: btn,
+    gap: px(cs.marginRight, btn * 0.35),
+    t: px(cs.paddingTop, 0),    r: px(cs.paddingRight, 0),
+    b: px(cs.paddingBottom, 0), l: px(cs.paddingLeft, 0),
+  };
+}
+
 /* ---- Responsive: scale the FIXED 1280x720 book to fit the viewport --------
-   ORIGINAL fit — 96% of width / 84% of height — so the book size and the arrows
-   (which stay at the viewport's bottom corners, via CSS) look exactly as before.
-   The ONLY addition is a safeguard on SHORT screens: never let the book grow so
-   tall that it covers the bottom controls. That safeguard changes nothing on
-   normal/large screens (there the 0.84 factor is the smaller of the two); it only
-   shrinks the book a little on small screens so the arrows + progress stay visible.
-   Only this CSS transform scale changes, so the paper curl is never distorted. */
+   The book keeps its intrinsic 1280x720 and is ONLY transform-scaled, so the
+   paper-curl maths is never distorted.
+
+   The controls used to be anchored to the VIEWPORT edges with vw/vh clamps while
+   the book was a centred, scaled layer — two independent coordinate systems, so
+   on anything that wasn't 16:9 the buttons drifted onto the book (and blocked its
+   corner page-curl hover). Now there is one:
+     1. reserve a REAL gutter on all four sides — one control (--nav-btn) plus its
+        clearance (--nav-gap) plus that edge's safe-area inset;
+     2. scale the book into whatever is left, so the BOOK shrinks to make room for
+        the controls, never the other way round;
+     3. publish the book's rendered geometry on :root so the CSS can park each
+        control inside its own guaranteed-clear gutter. */
 function fitScale() {
-  const CTRL = 64;                                   // min top/bottom room kept for the controls
-  const availW = window.innerWidth * 0.88;           // leave breathing space on the left + right
-  const availH = Math.min(window.innerHeight * 0.80, window.innerHeight - CTRL * 2);
-  const s = Math.min(availW / 1280, availH / 720);
+  const m = navMetrics();                            // real button size + gap + safe insets
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const roomW = vw - (m.l + m.r) - 2 * (m.btn + m.gap);
+  const roomH = vh - (m.t + m.b) - 2 * (m.btn + m.gap);
+  // 0.05 floor: on an absurdly small window the reservation can exceed the screen;
+  // keep the scale positive so the book never renders inside-out. (The max() floors
+  // on the CSS offsets keep the controls on-screen in that same degenerate case.)
+  const s = Math.max(0.05, Math.min(roomW / 1280, roomH / 720));
   flipScaleEl.style.setProperty("--book-scale", s.toFixed(4));
-  // keep the page-turn hint glued to the forward arrow when the viewport changes
+
+  // The book's real on-screen box. COMPUTED, not measured: .scene's 900ms sceneIn
+  // entrance animation transforms the book, so getBoundingClientRect() would lie
+  // for the first frames after load. It is centred in the viewport (.scene's
+  // padding is symmetric), which makes the arithmetic exact.
+  const bw = 1280 * s, bh = 720 * s;
+  const left = (vw - bw) / 2, top = (vh - bh) / 2;
+  const root = document.documentElement.style;
+  const setPx = function (name, v) { root.setProperty(name, v.toFixed(2) + "px"); };
+  setPx("--book-w", bw);            setPx("--book-h", bh);
+  setPx("--book-left", left);       setPx("--book-right",  left + bw);   // edges, from the
+  setPx("--book-top",  top);        setPx("--book-bottom", top  + bh);   // viewport's top-left
+  // …and the CLEAR gutter on each side — the space each control is centred in.
+  setPx("--gut-left",  left);       setPx("--gut-right",  vw - left - bw);
+  setPx("--gut-top",   top);        setPx("--gut-bottom", vh - top  - bh);
+
+  // keep the page-turn hint glued to the book's right edge when the viewport changes
   if (flipHint && flipHint.classList.contains("show")) positionFlipHint();
 }
 
@@ -1002,8 +1063,6 @@ function updateProgress() {
   if (homeBtn) homeBtn.classList.toggle("show", opened && flipped < totalPages - 1);
   const backOff = !ready || flipped <= 0;                              // page 1 → no back arrow at all
   const fwdOff  = !ready || flipped >= totalPages - 1 || forwardLocked();
-  prevBtn.disabled = backOff;
-  nextBtn.disabled = fwdOff;
   if (cornerPrev) cornerPrev.disabled = backOff;   // HIDDEN (css) on page 1
   if (cornerNext) {
     cornerNext.disabled = fwdOff;                  // HIDDEN until the video + interaction are done
@@ -1183,9 +1242,6 @@ if (tapCatcher) tapCatcher.addEventListener("mousemove", function (e) {
 
 // The play button itself (also covers keyboard: Enter/Space on the focused button).
 hint.addEventListener("click", function (e) { e.stopPropagation(); if (!opened) openBook(); });
-
-prevBtn.addEventListener("click", function (e) { e.stopPropagation(); goPrev(); });
-nextBtn.addEventListener("click", function (e) { e.stopPropagation(); goNext(); });
 
 // Bottom-corner flip arrows (outside the book): back = left, forward = right.
 cornerPrev.addEventListener("click", function (e) { e.stopPropagation(); goPrev(); this.blur(); });
