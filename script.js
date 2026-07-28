@@ -382,10 +382,12 @@ const replayBtn   = document.getElementById("replayBtn");   // lives on the THE 
 const lbdStage = document.getElementById("lbdStage");
 const lbdFrame = document.getElementById("lbdFrame");
 let lbdFullscreen = false;   // is the overlay expanded to full screen right now?
-let lbdStarted    = false;   // has the child tapped Start at least once this visit?
 let lbdWasOn      = false;   // was the overlay showing on the previous refresh?
 let lbdExiting    = false;   // guard so "complete" only advances once
-let lbdDone       = false;   // has THIS visit's game reported "complete"? (gates NEXT)
+let lbdDone       = false;   // has this page's game reported "complete"? (gates NEXT)
+let lbdFrameLoaded = false;  // has the game's document actually loaded? (a game that
+                             // never loads is the ONLY thing that may release NEXT —
+                             // see armInteractionWatchdog)
 
 // Load the CURRENT lbd page's game into the iframe on demand (never on flipbook
 // boot — it's heavy). Its poster is shown as the frame backdrop while it loads so
@@ -397,16 +399,29 @@ function ensureLbdLoaded() {
   lbdFrame.style.background = p.poster
     ? "#0a0f2d url('" + p.poster + "') center/cover no-repeat"
     : "#0a0f2d";
+  lbdFrameLoaded = false;               // "is THIS game's document up?" starts false
   lbdFrame.src = p.src;
   lbdFrame.dataset.loaded = "1";
 }
 // Unload the game so the NEXT visit starts fresh at the pre-LBD home screen.
 function resetLbd() {
   if (!lbdFrame) return;
-  lbdStarted = false;
+  lbdFrameLoaded = false;
   lbdFrame.src = "about:blank";
   lbdFrame.dataset.loaded = "";
 }
+// The game's document is up → drop the "it never loaded" escape hatch, so from
+// here on ONLY finishing the game opens NEXT. Read the frame's OWN location rather
+// than the src attribute: resetLbd()'s about:blank load event can land after the
+// next game URL has already been assigned, and only the location tells the two
+// apart. (A location we're not allowed to read means a real document did load.)
+if (lbdFrame) lbdFrame.addEventListener("load", function () {
+  let href = "cross-origin";
+  try { href = (lbdFrame.contentWindow && lbdFrame.contentWindow.location.href) || ""; } catch (_) {}
+  if (href === "about:blank" || href === "") return;   // our own unload, not a game
+  lbdFrameLoaded = true;
+  armInteractionWatchdog();
+});
 // Park the overlay exactly over the on-screen page rectangle (pre-LBD look).
 function positionLbdStage() {
   if (!lbdStage) return;
@@ -484,8 +499,7 @@ window.addEventListener("message", function (e) {
   if (!d) return;
   const canonical = d.source === "lbd";
   if (canonical && d.type === "lbd-start") {
-    lbdStarted = true;
-    armInteractionWatchdog();          // the child is playing → restart the escape-hatch timer
+    armInteractionWatchdog();          // the child is playing → the load hatch is moot
     setLbdFullscreen(true);
   }
   else if ((canonical && d.type === "lbd-complete") ||
@@ -920,12 +934,15 @@ function refreshMedia() {
   if (idx !== lastMediaIdx) {                  // NEW page arrival (incl. revisits)
     lastMediaIdx = idx;
     armBlink = true;                           // arm the video-end blink once per page
-    // Video pages re-lock NEXT until their video finishes (see pageGateLocked),
-    // and interaction pages keep it locked until the pond taps / game are done.
-    pageGateLocked = !!(pages[idx] && pages[idx].type === "video");
+    // FIRST visit to a video page locks NEXT until its video finishes (see
+    // pageGateLocked), and interaction pages keep it locked until the pond taps /
+    // game are done. A page already CLEARED once is never gated again — going back
+    // through the story keeps both arrows live (no re-watching, no re-playing).
+    const seen = pageIsCleared(idx);
+    pageGateLocked = !seen && !!(pages[idx] && pages[idx].type === "video");
     interactionForced = false;                 // fresh page → fresh interaction gate
-    lbdDone = false;                           // each visit must play the game again
-    armInteractionWatchdog();                  // ...but can never be stranded by it
+    lbdDone = seen;                            // a game beaten once stays beaten on revisits
+    armInteractionWatchdog();                  // (no-op on a cleared page)
     updateProgress();
   }
   pondReset();                                 // clean the pond mini-game on every page change
@@ -1008,8 +1025,18 @@ function goPrev() {
 }
 
 /* ---- Nav state (page counter removed) ----------------------------------- */
+/* CLEARED PAGES — a page the reader has ALREADY got through once (its video ran
+   to the end, its pond taps / game finished, or a watchdog released it) never
+   locks again. So going BACK through the story shows BOTH arrows straight away:
+   nobody has to sit through the same video, or replay the same game, a second
+   time to move forward again. Recorded by page index in updateProgress() — the
+   one place that already knows "this page's gates are open" — and wiped by
+   resetToStart() so a fresh read starts fully gated. */
+const clearedPages = new Set();
+function pageIsCleared(i) { return clearedPages.has(i); }
+
 /* NEXT gate: on video pages, forward navigation is LOCKED until the page's
-   video finishes. Re-armed on every page arrival (refreshMedia). Unlocked by
+   video finishes. Re-armed on every FIRST arrival (refreshMedia). Unlocked by
    pageMediaReveal — which fires from THREE paths ('ended', 'error', and the
    duration+grace watchdog), so a broken/stalled video can never trap the
    reader. Back is never locked. */
@@ -1022,12 +1049,14 @@ function unlockPageGate() {
 
 /* INTERACTION gate: some pages ask the child to DO something once the video is
    over — tap the four ponds, or play an embedded LBD game. NEXT stays hidden
-   until that interaction is finished. Escape hatch: armInteractionWatchdog()
-   force-releases it if the interaction can't be completed (stalled voice-over,
-   a game that never posts "complete"), so nobody is ever stranded. */
+   until that interaction is finished, and on a GAME page finishing the game is
+   the ONLY way it opens (no timeout hands out a skip — see
+   armInteractionWatchdog). Already-cleared pages skip the gate entirely, so a
+   revisit never asks for the same game twice. */
 let interactionForced = false;             // watchdog released this page's interaction
 function pageInteractionPending() {
   if (interactionForced) return false;
+  if (pageIsCleared(flipped)) return false;         // been through this page before → no re-gate
   const page = pages[flipped];
   if (!page) return false;
   if (page.game === "ponds") return !pondDone;      // all four ponds tapped?
@@ -1039,32 +1068,71 @@ function pageInteractionPending() {
 function forwardLocked() { return pageGateLocked || pageInteractionPending(); }
 
 const PONDS_GRACE_MS   = 60000;    // no pond progress for 60s → release NEXT
-const LBD_START_GRACE  = 45000;    // game never even started (iframe failed?) → release NEXT
-const LBD_GRACE_MS     = 240000;   // started but not finished after 4min → release NEXT
-                                   // (harmless mid-game: the arrows are hidden while it's fullscreen)
+/* GAME PAGES: there is NO "you took too long" release. The game itself is the
+   gate — NEXT stays hidden until it posts "complete" (its own Skip posts that
+   too), so the story can't be walked past unplayed. The single escape hatch is a
+   game that never LOADS at all (offline, 404): if the iframe hasn't fired 'load'
+   after this long there is nothing to play, so NEXT is released rather than
+   stranding the child on a blank page. Once the game document IS up the timer is
+   dropped (see the iframe 'load' handler). */
+const LBD_LOAD_GRACE   = 45000;
 let interactionWatchdog = null;
 function armInteractionWatchdog() {
   clearTimeout(interactionWatchdog);
   const page = pages[flipped];
-  if (!page || interactionForced) return;
+  if (!page || interactionForced || pageIsCleared(flipped)) return;
   const ms = page.game === "ponds" ? PONDS_GRACE_MS
-           : page.type === "lbd"   ? (lbdStarted ? LBD_GRACE_MS : LBD_START_GRACE) : 0;
+           : page.type === "lbd"   ? (lbdFrameLoaded ? 0 : LBD_LOAD_GRACE) : 0;
   if (!ms) return;
   const idx = flipped;
   interactionWatchdog = setTimeout(function () {
     if (flipped !== idx || !pageInteractionPending()) return;
+    // Game page: only a game that never loaded may be skipped. If it loaded while
+    // we were counting down, the gate stays shut — finishing it is the way out.
+    if (pages[idx] && pages[idx].type === "lbd" && lbdFrameLoaded) return;
     interactionForced = true;
     updateProgress();                       // reveal NEXT so the story can go on
   }, ms);
 }
 
+/* ONE-SHOT GLOW PULSE on the forward arrow — played the moment it APPEARS (the
+   page's video has just ended, or its game / pond taps are done), so the eye is
+   pulled to it. Three warm-gold pulses, then the class comes off and the arrow
+   sits normally again. Keep in sync with .corner-arrow.glow-pulse in styles.css. */
+const GLOW_PULSE_MS = 2100;                  // 3 × 0.7s
+let glowPulseTimer = null;
+let nextWasHidden = true;                    // was the forward arrow hidden last update?
+function stopNextGlow() {
+  clearTimeout(glowPulseTimer);
+  if (cornerNext) cornerNext.classList.remove("glow-pulse");
+}
+function pulseNextArrow() {
+  if (!cornerNext) return;
+  stopNextGlow();
+  void cornerNext.offsetWidth;               // commit the removal → the animation restarts
+  cornerNext.classList.add("glow-pulse");
+  glowPulseTimer = setTimeout(function () {
+    cornerNext.classList.remove("glow-pulse");
+  }, GLOW_PULSE_MS + 60);
+}
+
 function updateProgress() {
   const backOff = !ready || flipped <= 0;                              // page 1 → no back arrow at all
-  const fwdOff  = !ready || flipped >= totalPages - 1 || forwardLocked();
+  const locked  = forwardLocked();
+  const fwdOff  = !ready || flipped >= totalPages - 1 || locked;
+  // This page's gates are open → remember it, so coming back here later shows
+  // both arrows immediately instead of replaying the video / game to earn NEXT.
+  if (opened && ready && !locked) clearedPages.add(flipped);
   if (cornerPrev) cornerPrev.disabled = backOff;   // HIDDEN (css) on page 1
   if (cornerNext) {
     cornerNext.disabled = fwdOff;                  // HIDDEN until the video + interaction are done
-    if (fwdOff) cornerNext.classList.remove("blink");   // never blink an invisible arrow
+    if (fwdOff) {
+      cornerNext.classList.remove("blink");        // never blink an invisible arrow
+      stopNextGlow();                              // ...or glow one
+    } else if (nextWasHidden && opened && ready) {
+      pulseNextArrow();                            // it just appeared → glow once to be noticed
+    }
+    nextWasHidden = fwdOff;
   }
 }
 
@@ -1165,6 +1233,8 @@ function resetToStart() {
   }
   resetLbd(); lbdWasOn = false; lbdDone = false;
   pondReset(); interactionForced = false;      // interaction gates back to their locked state
+  clearedPages.clear();                        // a fresh read is gated from page 1 again
+  nextWasHidden = true;                        // ...so the first video-end glow plays again too
   updateProgress();                            // hides the progress read-out (not opened)
 }
 
@@ -1178,6 +1248,7 @@ function closeBookToCover(afterReset) {
   clearTimeout(interactionWatchdog);           // no stale interaction timer across a close
   hideFlipHint(); clearTimeout(idleHintTimer); clearTimeout(nudgeHideTimer);
   if (cornerNext) cornerNext.classList.remove("blink");
+  stopNextGlow();
   var v = currentVideo(); if (v) { try { v.pause(); } catch (_) {} }
   // pages back UNDER the cover, so the closing cover sweeps over them
   flipbookEl.style.zIndex = "";
@@ -1616,7 +1687,10 @@ function triggerHint() {
   if (!canShowHint()) { idleHintTimer = setTimeout(triggerHint, NUDGE_GAP_MS); return; }
   showFlipHint();
   peekFlip();
-  if (cornerNext && !cornerNext.disabled) cornerNext.classList.add("blink");   // don't blink a hidden arrow
+  if (cornerNext && !cornerNext.disabled) {
+    stopNextGlow();                            // the appear-glow is over — one animation at a time
+    cornerNext.classList.add("blink");          // don't blink a hidden arrow
+  }
   clearTimeout(nudgeHideTimer);
   nudgeHideTimer = setTimeout(function () {
     hideFlipHint();
