@@ -266,8 +266,37 @@
   /* The RIGHT (forward) arrow blinks while the nudge is playing, to draw the eye. */
   .corner-arrow.blink { animation: arrowBlink 0.6s ease-in-out infinite; }
   @keyframes arrowBlink { 0%, 100% { opacity: 0.96; } 50% { opacity: 0.2; } }
+
+  /* ONE-SHOT GLOW PULSE — played the moment the forward arrow APPEARS (the page's
+     video has just finished, or its game / pond taps are done). Three warm-gold
+     pulses that swell out of the arrow, then the class is dropped in JS and the
+     arrow sits in its normal state. Declared AFTER .blink so that if the idle
+     nudge ever overlapped, the pulse would win. Keep the 3 × 0.7s total in sync
+     with GLOW_PULSE_MS in script.js. */
+  .corner-arrow.glow-pulse { animation: arrowGlowPulse 0.7s ease-in-out 3; }
+  /* Both frames carry the SAME four drop-shadows in the same order — a filter list
+     only interpolates function-by-function, so a mismatched list would make the
+     glow snap on instead of swelling. The first two are the arrow's normal halo
+     (identical to .corner-arrow's own filter, so 0%/100% == the resting look); the
+     last two are the gold glow, dialled from 0-radius/transparent up and back. */
+  @keyframes arrowGlowPulse {
+    0%, 100% {
+      transform: scale(1);
+      filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75))
+              drop-shadow(0 2px 6px rgba(120,80,20,0.4))
+              drop-shadow(0 0 0 rgba(255,222,130,0))
+              drop-shadow(0 0 0 rgba(255,190,60,0));
+    }
+    50% {
+      transform: scale(1.14);
+      filter: drop-shadow(0 1px 1px rgba(255,255,255,0.75))
+              drop-shadow(0 2px 6px rgba(120,80,20,0.4))
+              drop-shadow(0 0 9px rgba(255,222,130,0.95))
+              drop-shadow(0 0 20px rgba(255,190,60,0.8));
+    }
+  }
   @media (prefers-reduced-motion: reduce) {
-    .flip-hint.show, .corner-arrow.blink { animation: none; }
+    .flip-hint.show, .corner-arrow.blink, .corner-arrow.glow-pulse { animation: none; }
   }
 
   /* ---- POND mini-game (interactive ponds revealed after a page's video) ------
