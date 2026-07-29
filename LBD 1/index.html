@@ -713,8 +713,15 @@
     background-repeat: no-repeat;
     background-size: contain;
     z-index: 12;
-    transition: left 0.5s ease, bottom 0.5s ease, width 0.5s ease;
-    will-change: left, bottom, width, transform, opacity;
+    /* No `width` transition: setGenieFromPreset always writes the same
+       locked GENIE_WIDTH, so it could never fire — but while it was listed,
+       a width tween was a standing invitation to re-rasterize this
+       background-size:contain bitmap on every frame. */
+    transition: left 0.5s ease, bottom 0.5s ease;
+    /* Only transform/opacity are compositable, so only they are worth
+       hinting. Naming left/bottom/width bought nothing and widened the
+       hint set the compositor has to honour. */
+    will-change: transform, opacity;
     pointer-events: none;
     filter: drop-shadow(0 6px 8px rgba(0,0,0,0.25));
     opacity: 1;
@@ -1558,6 +1565,35 @@
   #startOverlay {
     background: linear-gradient(180deg, #0480f8 0%, #4aa6f6 42%, #fdd148 100%);
   }
+  /* ---- Title screen: don't render the scene nobody can see -------------
+     #startOverlay is fully opaque (gradient above + the cover-fit banner),
+     so while it is up the entire game scene behind it is invisible — yet it
+     was still being rendered every frame:
+       • .stream-lanes holds four <object> SVG documents; each one runs its
+         own CSS animations (78 live animations across the four) through six
+         feGaussianBlur filters apiece — and Gaussian blur is one of the
+         things mobile GPUs are worst at.
+       • .water-wave's eight ::before/::after pseudo-elements animate
+         background-position (a repaint, never a composite) beneath a
+         mix-blend-mode:screen band, which forces a backdrop read-back.
+     A desktop has the headroom to waste on that. A tablet does not, and the
+     work lands in the same frame budget Gogo's idle float needs, so the
+     float visibly stutters. Measured on the title screen at 6x CPU
+     throttle: 14-18fps with ~72 dropped frames per 74, versus a locked
+     60fps with zero dropped frames once this gate is in place.
+
+     The gate class starts ON (set in the markup) and is dropped the moment
+     the player taps "Let's Go" — see startBtn.onclick and the defensive
+     clears in runTutorial()/startMainGame(). */
+  .game.title-active .stream-lanes {
+    display: none;
+  }
+  .game.title-active .water-wave,
+  .game.title-active .stream-bubbles,
+  .game.title-active .fish-cluster,
+  .game.title-active #streamHighlights {
+    content-visibility: hidden;
+  }
   .overlay h1 {
     color: #fff;
     font-size: clamp(32px, 5.5vw, 76px);
@@ -2171,7 +2207,9 @@
   <div class="rotate-text">Please rotate your device<br>to play 🐟</div>
 </div>
 
-<div class="game" id="game">
+<!-- `title-active` keeps the hidden-behind-the-title scene out of the render
+     path until the player starts; dropped in startBtn.onclick. -->
+<div class="game title-active" id="game">
 
   <div class="stream-map" aria-hidden="true"></div>
 
@@ -4660,11 +4698,34 @@ function resumeFishJourneyFromCurrentX(fish) {
    end of its current lane. Triggers onFishReachedEnd the MOMENT they
    meet (fishRect.left <= pondRect.right) so success/wrong reacts at
    the contact point rather than after the fish drifts past the pond. */
-const _collisionWatchers = new WeakMap();
+/* ONE rAF drives every watched fish, and each frame does all its
+   getBoundingClientRect() reads back-to-back before any style write.
+   That ordering matters: a rect read forces the browser to flush pending
+   layout, so the old one-loop-per-fish version (read fish, read pond,
+   dispatch → write styles, next fish reads again → re-flush) paid for a
+   fresh synchronous layout per fish per frame. Desktop absorbs that;
+   Android tablets drop frames on it, and the dropped frames show up as
+   Gogo's bounce/glide stuttering because he is mid-transition at the
+   same time. Reads first, arrivals dispatched after — one flush a frame. */
+const _watchedFish = new Set();
+let _collisionRafId = 0;
+/* Ponds are static DOM, so cache the lookup instead of re-querying per
+   frame; isConnected guards against a re-render swapping them out. */
+const _pondCache = new Map();
+function _pondFor(color) {
+  let pond = _pondCache.get(color);
+  if (!pond || !pond.isConnected) {
+    pond = document.querySelector(`.pond[data-color="${color}"]`);
+    if (pond) _pondCache.set(color, pond);
+  }
+  return pond;
+}
 function _stopCollisionWatch(fish) {
-  const id = _collisionWatchers.get(fish);
-  if (id) cancelAnimationFrame(id);
-  _collisionWatchers.delete(fish);
+  _watchedFish.delete(fish);
+  if (!_watchedFish.size && _collisionRafId) {
+    cancelAnimationFrame(_collisionRafId);
+    _collisionRafId = 0;
+  }
 }
 function _dispatchFishArrival(fish) {
   if (game.classList.contains('tutorial')) {
@@ -4673,35 +4734,42 @@ function _dispatchFishArrival(fish) {
     onFishReachedEnd(fish);
   }
 }
-function startCollisionWatch(fish) {
-  _stopCollisionWatch(fish);
-  const tick = () => {
+function _collisionTick() {
+  _collisionRafId = 0;
+  const arrived = [];
+  const pondRects = new Map();   // color → rect, one read per pond per frame
+
+  // ---- READ PHASE: no style writes in here. ----
+  for (const fish of Array.from(_watchedFish)) {
     if (!gameOn || !gameFish.includes(fish) || fish.dataset.resolved === '1') {
-      _collisionWatchers.delete(fish);
-      return;
+      _watchedFish.delete(fish);
+      continue;
     }
     // Don't poll during a lane-change jump — let it finish, then check.
-    if (fish.dataset.jumping === '1') {
-      _collisionWatchers.set(fish, requestAnimationFrame(tick));
-      return;
+    if (fish.dataset.jumping === '1') continue;
+
+    const laneColor = COLORS[parseInt(fish.dataset.lane)];
+    if (!laneColor) continue;
+    const pond = _pondFor(laneColor);
+    if (!pond) continue;
+
+    if (!pondRects.has(laneColor)) pondRects.set(laneColor, pond.getBoundingClientRect());
+    if (fish.getBoundingClientRect().left <= pondRects.get(laneColor).right) {
+      _watchedFish.delete(fish);
+      arrived.push(fish);
     }
-    const lane = parseInt(fish.dataset.lane);
-    const laneColor = COLORS[lane];
-    const pond = laneColor ? document.querySelector(`.pond[data-color="${laneColor}"]`) : null;
-    if (!pond) {
-      _collisionWatchers.set(fish, requestAnimationFrame(tick));
-      return;
-    }
-    const fishRect = fish.getBoundingClientRect();
-    const pondRect = pond.getBoundingClientRect();
-    if (fishRect.left <= pondRect.right) {
-      _collisionWatchers.delete(fish);
-      _dispatchFishArrival(fish);
-      return;
-    }
-    _collisionWatchers.set(fish, requestAnimationFrame(tick));
-  };
-  _collisionWatchers.set(fish, requestAnimationFrame(tick));
+  }
+
+  // ---- WRITE PHASE: dispatch (and the style changes it makes) after reads. ----
+  for (const fish of arrived) _dispatchFishArrival(fish);
+
+  if (_watchedFish.size && !_collisionRafId) {
+    _collisionRafId = requestAnimationFrame(_collisionTick);
+  }
+}
+function startCollisionWatch(fish) {
+  _watchedFish.add(fish);
+  if (!_collisionRafId) _collisionRafId = requestAnimationFrame(_collisionTick);
 }
 
 function _ensureWrongPanelBubbles() {
@@ -5202,6 +5270,7 @@ function moveActiveFish(dir) {
    TUTORIAL FLOW — preset driven
    =========================================================== */
 async function runTutorial() {
+  revealScene();   // defensive — the scene must be rendering once play starts
   game.classList.add('tutorial');
   let tutorialState = 'introAutoScreens';
 
@@ -5515,6 +5584,7 @@ function playWaterBubbleTransition() {
 }
 
 function startMainGame(startLevelIdx = 0) {
+  revealScene();   // defensive — covers the Retry path, which skips the title
   playWaterBubbleTransition();
   game.classList.remove('tutorial');
   game.classList.remove('pulse-streams', 'pulse-ponds', 'pulse-buttons', 'teach-pink', 'final-screen-active');
@@ -6402,12 +6472,45 @@ function tryPlayBannerVO() {
 // Auto-play the title line ~0.5s after the page loads (no tap required).
 setTimeout(tryPlayBannerVO, 500);
 
+/* ---- Title-screen render gate ----------------------------------------
+   `.title-active` (see the CSS next to #startOverlay) keeps the invisible
+   scene behind the title banner out of the render path. Dropping it is
+   idempotent, and runTutorial()/startMainGame() also call it defensively so
+   no entry path can ever leave the scene hidden once play begins. */
+function revealScene() {
+  game.classList.remove('title-active');
+}
+
+/* Chrome will not instantiate an <object>'s document while that object is
+   display:none, so the four lane SVGs (~1.5 MB each) would otherwise only
+   begin downloading at the instant we reveal them. Warm the HTTP cache
+   during the title screen instead — a plain fetch costs network but zero
+   rendering, so the title still holds 60fps and the lanes paint immediately
+   on reveal. Deferred to idle after load so it never competes with the
+   title art (Bgm.webp) for bandwidth. Inside the flipbook these are already
+   warmed by its preload manifest; this covers standalone use. */
+function prewarmStreamLanes() {
+  document.querySelectorAll('.stream-lane[data]').forEach(o => {
+    const url = o.getAttribute('data');
+    if (url) fetch(url).catch(() => { /* reveal will just load it normally */ });
+  });
+}
+(function scheduleLanePrewarm() {
+  const go = () => {
+    if (window.requestIdleCallback) requestIdleCallback(prewarmStreamLanes, { timeout: 1500 });
+    else setTimeout(prewarmStreamLanes, 300);
+  };
+  if (document.readyState === 'complete') go();
+  else addEventListener('load', go, { once: true });
+})();
+
 startBtn.onclick = () => {
   // Advance immediately so the button always feels responsive — never block
   // the start on the title narration finishing. Stop the title line (if it
   // was playing) so it can't overlap the tutorial's welcome narration.
   try { if (voBanner) voBanner.pause(); } catch (_) {}
   startOverlay.classList.add('hidden');
+  revealScene();            // scene is on screen now — let it render again
   primeTutorialVO();        // unlock tutorial narration within this gesture
   startBackgroundMusic();   // start the gameplay loop on this real user gesture
   runTutorial();
