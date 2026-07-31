@@ -481,6 +481,10 @@ function exitLbd() {
   lbdExiting = true;
   lbdDone = true;                         // interaction finished → NEXT is allowed again
   updateProgress();
+  // Warm the page we're about to auto-flip to NOW, so its video decoder has the
+  // whole 470ms shrink transition as a head start — the auto-advance is not a
+  // user gesture, and a cold decode here made the page's narration start late.
+  warmVideo(flipped + 1); primeVideo(flipped + 1);
   setLbdFullscreen(false);                // shrink the game back out of full screen
   setTimeout(function () {
     lbdExiting = false;
@@ -923,9 +927,15 @@ function primeVideo(i) {
   try {
     v.muted = true; v.preload = "auto";
     const p = v.play();                       // start within the gesture → element is "activated"
-    if (p && p.catch) p.catch(function () {});
-    v.pause();                                // pause synchronously
-    v.currentTime = 0;
+    // Pause only AFTER the play() promise settles — a synchronous pause() aborts
+    // the pending play(), so the element never actually gets activated and the
+    // later sound-on play() can be refused (page lands silent until a tap).
+    const settle = function () {
+      if (flipped === i) return;              // became the on-screen page → leave it playing
+      try { v.pause(); v.currentTime = 0; } catch (_) {}
+    };
+    if (p && p.then) p.then(settle, settle);
+    else settle();
   } catch (_) {}
 }
 
@@ -959,6 +969,11 @@ function refreshMedia() {
     const v = leaf.querySelector("video.page-media");
     if (v) { try { v.pause(); } catch (_) {} }
   });
+  // Show/hide the LBD game BEFORE starting the page video: leaving a game page
+  // unloads the game iframe (its audio context, rAF loops, unload handlers), and
+  // that main-thread hit must not land while the new page's audio track is
+  // spinning up — that was delaying page 7's narration behind its picture.
+  updateLbdOverlay();
   // Start (or schedule) the current page's video.
   const cur = leaves[idx];
   const v = cur && cur.querySelector("video.page-media");
@@ -980,7 +995,6 @@ function refreshMedia() {
       playVideoNow(v);                          // no delay → instant
     }
   }
-  updateLbdOverlay();                           // show/hide the embedded LBD game
   armPageMediaWatchdog(idx);                    // 3rd reveal path for media-gated UI (re-armed per page)
   // Right-side page stack shrinks toward the end: 3 sheets → … → 0 on the last page.
   if (pageStackEl) pageStackEl.dataset.count = String(Math.max(0, Math.min(3, totalPages - 1 - flipped)));
