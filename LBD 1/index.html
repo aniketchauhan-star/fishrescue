@@ -251,8 +251,12 @@
     right: 0;
     height: var(--lane-h);
     overflow: hidden;
-    opacity: 0.32;
-    mix-blend-mode: screen;
+    /* Normal blending, slightly lower opacity. mix-blend-mode:screen forced
+       the GPU to read back and re-blend the backdrop of all 4 bands every
+       frame while their shimmer scrolls — a constant cost on tablet GPUs.
+       The white radial highlights read almost identically composited
+       normally at this opacity. */
+    opacity: 0.26;
     transition: left 540ms cubic-bezier(.34, .02, .2, 1);
   }
   .water-wave .band::before,
@@ -3130,10 +3134,11 @@ function _styleNaturalBubble(b, size, leftPct, topPct, durRange = [5, 5]) {
 
 function buildStreamBubbles() {
   streamBubbles.innerHTML = '';
-  // 8-12 bubbles total, distributed across all four lanes. Bubbles
+  // 6-8 bubbles total, distributed across all four lanes. Bubbles
   // stay inside the lane band (x: 14%-80%, y: near lane center) so
   // they read as water bubbles in the stream, not background noise.
-  const total = 8 + Math.floor(Math.random() * 5);
+  // (Count trimmed for tablets — every bubble is a live composited layer.)
+  const total = 6 + Math.floor(Math.random() * 3);
   for (let k = 0; k < total; k++) {
     const laneIdx = k % COLORS.length;
     const cy = laneCenterPercent(laneIdx);
@@ -3155,7 +3160,8 @@ function buildOceanBubbles() {
   ocean.querySelectorAll('.bubble').forEach(n => n.remove());
   // Bubbles inside the ocean strip — slightly larger and slower than
   // the stream bubbles so they read as "open water" behind the fish.
-  for (let k = 0; k < 12; k++) {
+  // (12 → 8 for tablets — every bubble is a live composited layer.)
+  for (let k = 0; k < 8; k++) {
     const b = document.createElement('div');
     b.className = 'bubble';
     const size = 1.2 + Math.random() * 2.2; // % of ocean width
