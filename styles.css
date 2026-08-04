@@ -1053,6 +1053,13 @@
   }
   /* While the game is full screen, get the book chrome out of the way. */
   body.lbd-fullscreen .corner-arrow { display: none !important; }
+  /* And stop PAINTING the whole 3D book under the opaque game: its layers
+     (cover, page stack, shadows) otherwise keep compositing every frame
+     behind the fullscreen iframe, stealing GPU time from the game on
+     tablets. visibility keeps layout/rects intact (positionLbdStage still
+     measures .flip-scale), and the class flips off at the very start of
+     the shrink-back morph, so the book is on screen for the transition. */
+  body.lbd-fullscreen .scene { visibility: hidden; }
 
   /* (Speech-bubble styles removed — no page config used them and the PNG
      bubble artwork was never shipped. Restore from git history with real art.) */
