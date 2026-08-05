@@ -2,23 +2,27 @@
 
 
 <style>
+  /* Animations removed for tablet perf: SVG transform animations aren't
+     compositor-driven — they repainted this whole lane document every frame.
+     The book page overlays its own animated water shimmer + bubbles. */
+
 .wave-top {
-  animation: waveSlideA 5.2s linear infinite;
-  will-change: transform;
+
+
   opacity: 1;
   filter: brightness(1.12) saturate(1.15);
 }
 
 .wave-mid {
-  animation: waveSlideB 7.6s linear infinite;
-  will-change: transform;
+
+
   opacity: .92;
   filter: brightness(1.06);
 }
 
 .wave-bottom {
-  animation: waveSlideA 9.1s linear infinite reverse;
-  will-change: transform;
+
+
   opacity: .82;
 }
 
@@ -33,18 +37,18 @@
 }
 
 .floating-bubbles .soft {
-  animation: bubbleRiseSoft var(--dur) ease-in-out infinite;
-  animation-delay: var(--delay);
+
+
 }
 
 .floating-bubbles .wide {
-  animation: bubbleRiseWide var(--dur) linear infinite;
-  animation-delay: var(--delay);
+
+
 }
 
 .floating-bubbles .tiny {
-  animation: bubbleRiseTiny var(--dur) ease infinite;
-  animation-delay: var(--delay);
+
+
 }
 
 @keyframes bubbleRiseSoft {

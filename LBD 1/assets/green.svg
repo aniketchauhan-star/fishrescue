@@ -1,5 +1,9 @@
 <svg preserveAspectRatio="none" width="1865" height="204" viewBox="0 0 1865 204" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 <style>
+  /* Animations removed for tablet perf: SVG transform animations aren't
+     compositor-driven — they repainted this whole lane document every frame.
+     The book page overlays its own animated water shimmer + bubbles. */
+
   @keyframes waveSlideA {
     0% { transform: translate3d(0, 0, 0); }
     100% { transform: translate3d(-932px, 0, 0); }
@@ -32,19 +36,19 @@
   }
 
   .wave-top {
-    animation: waveSlideA 5.2s linear infinite;
-    will-change: transform;
+
+
   }
   .wave-mid {
-    animation: waveSlideB 7.6s linear infinite;
-    will-change: transform;
+
+
   }
   .wave-bottom {
-    animation: waveSlideA 9.1s linear infinite reverse;
-    will-change: transform;
+
+
   }
   .wave-depth {
-    animation: waveSwell 3.4s ease-in-out infinite;
+
     transform-box: fill-box;
     transform-origin: center bottom;
   }
@@ -52,17 +56,16 @@
   .floating-bubbles g {
     transform-box: fill-box;
     transform-origin: center;
-    will-change: transform, opacity;
+
   }
-  .floating-bubbles .soft { animation: bubbleRiseSoft var(--dur, 8s) ease-in-out infinite; animation-delay: var(--delay, 0s); }
-  .floating-bubbles .wide { animation: bubbleRiseWide var(--dur, 9s) ease-in-out infinite; animation-delay: var(--delay, 0s); }
-  .floating-bubbles .tiny { animation: sparklePulse var(--dur, 3.6s) ease-in-out infinite; animation-delay: var(--delay, 0s); }
+
+
 
   g[filter^='url(#filter'] {
-    animation: bubbleRiseSoft 6.5s ease-in-out infinite;
+
     transform-box: fill-box;
     transform-origin: center;
-    will-change: transform, opacity;
+
   }
   g[filter^='url(#filter']:nth-of-type(2n) { animation-delay: -1.7s; animation-duration: 7.8s; }
   g[filter^='url(#filter']:nth-of-type(3n) { animation-delay: -3.1s; animation-duration: 9.2s; }

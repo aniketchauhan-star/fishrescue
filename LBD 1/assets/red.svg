@@ -1,19 +1,23 @@
 <svg preserveAspectRatio="none" width="1698" height="204" viewBox="0 0 1698 204" fill="none" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
 
 <style>
+  /* Animations removed for tablet perf: SVG transform animations aren't
+     compositor-driven — they repainted this whole lane document every frame.
+     The book page overlays its own animated water shimmer + bubbles. */
+
 .wave-top {
-  animation: waveSlideA 5.2s linear infinite;
-  will-change: transform;
+
+
 }
 
 .wave-mid {
-  animation: waveSlideB 7.6s linear infinite;
-  will-change: transform;
+
+
 }
 
 .wave-bottom {
-  animation: waveSlideA 9.1s linear infinite reverse;
-  will-change: transform;
+
+
 }
 
 @keyframes waveSlideA {
@@ -27,18 +31,18 @@
 }
 
 .floating-bubbles .soft {
-  animation: bubbleRiseSoft var(--dur) ease-in-out infinite;
-  animation-delay: var(--delay);
+
+
 }
 
 .floating-bubbles .wide {
-  animation: bubbleRiseWide var(--dur) linear infinite;
-  animation-delay: var(--delay);
+
+
 }
 
 .floating-bubbles .tiny {
-  animation: bubbleRiseTiny var(--dur) ease infinite;
-  animation-delay: var(--delay);
+
+
 }
 
 @keyframes bubbleRiseSoft {
