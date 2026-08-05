@@ -146,9 +146,14 @@
     object-position: center;
     /* While the destination column is away (ocean-intro), the streams extend to
        the left edge to fill the space, then retract here as the column slides
-       in. Matches the holes/boxes slide timing so they move in lock-step. */
-    transition: left 540ms cubic-bezier(.34, .02, .2, 1),
-                width 540ms cubic-bezier(.34, .02, .2, 1);
+       in. Matches the holes/boxes slide timing so they move in lock-step.
+       The stretch is TRANSFORM-driven (right-anchored scaleX, see
+       .game.holes-hidden below): animating left+width resized four <object>
+       SVG documents every frame for 540ms — a full re-layout per frame right
+       as the fish start swimming. The art is object-fit:fill (stretched
+       anyway), so the scaled version is visually identical. */
+    transform-origin: 100% 50%;
+    transition: transform 540ms cubic-bezier(.34, .02, .2, 1);
   }
   /* The lanes are now <object> SVGs (so their internal animation runs). Strip
      the default object chrome and make sure they never intercept taps meant
@@ -257,7 +262,9 @@
        The white radial highlights read almost identically composited
        normally at this opacity. */
     opacity: 0.26;
-    transition: left 540ms cubic-bezier(.34, .02, .2, 1);
+    /* Same transform-driven stretch as .stream-lane — never animate `left`. */
+    transform-origin: 100% 50%;
+    transition: transform 540ms cubic-bezier(.34, .02, .2, 1);
   }
   .water-wave .band::before,
   .water-wave .band::after {
@@ -350,15 +357,15 @@
     transform: translateX(-46%);
   }
   /* ...and the streams + water stretch to the left edge to fill the vacated
-     column, so there's no empty sand gap while the destination icons are away. */
+     column, so there's no empty sand gap while the destination icons are away.
+     scaleX(100 / (100 - box-w 13.2)) with a right-edge origin: the right edge
+     stays pinned and the left edge lands exactly at 0 — same geometry the old
+     left/width animation produced, but compositor-only (no per-frame layout).
+     !important beats the defensive `transform: none !important` on the shared
+     .stream-lane/.target-box rule above. */
   .game.holes-hidden .stream-lane,
   .game.holes-hidden .water-wave .band {
-    left: 0;
-  }
-  /* The lanes size via explicit width (replaced elements ignore right:0),
-     so widen them to the full stage in lock-step with the left shift. */
-  .game.holes-hidden .stream-lane {
-    width: 100%;
+    transform: scaleX(1.15207) !important;
   }
   .pond {
     position: absolute;
@@ -443,8 +450,14 @@
     display: block;
     pointer-events: none;
   }
-  .fish.float {
+  /* The idle bob lives on the INNER art, not the wrapper: the wrapper's
+     transform is now the swim itself (compositor-driven translateX from
+     startFishJourney / the jump arcs), so the two motions never fight
+     over one transform. Visually identical — the art bobs inside the
+     moving box. */
+  .fish.float .fish-art {
     animation: fishFloat 1.4s ease-in-out infinite;
+    will-change: transform;
   }
   @keyframes fishFloat {
     0%   { transform: translateY(0)    rotate(0deg); }
@@ -1377,9 +1390,11 @@
     z-index: 11;
     pointer-events: none;
     filter: drop-shadow(0 5px 8px rgba(0,0,0,0.28));
-    transition: left 1700ms cubic-bezier(.22, .61, .36, 1),
-                top  1700ms cubic-bezier(.22, .61, .36, 1),
-                opacity 380ms ease;
+    /* Opacity only — the swim-forward glide is a wrapper-transform WAAPI
+       animation (see _promoteCrowdFish); left/top must never transition,
+       animating them re-laid-out the page every frame on tablets. */
+    transition: opacity 380ms ease;
+    will-change: transform;
   }
   .promoted-fish.bob { animation: introConfusedBob 1.25s ease-in-out infinite; }
   .promoted-fish .ocean-fish-art {
@@ -3268,8 +3283,20 @@ function showFishCluster() {
   const EMERGE_EASE = 'cubic-bezier(.22, .61, .36, 1)';    // gentle ease-out (smooth decel)
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (target) {
-      front.style.transition = `left ${EMERGE_MS}ms ${EMERGE_EASE}`;
+      // FLIP: commit the destination left once, then glide the wrapper in
+      // with a transform animation (compositor-only). Transitioning `left`
+      // re-laid-out the page every frame of the 1.7s emerge. The bob lives
+      // on the inner art, so the wrapper transform is free for the glide.
+      const startPct = parseFloat(front.style.left);
+      const endPct   = parseFloat(target);
       front.style.left = target;
+      if (front.animate && isFinite(startPct) && isFinite(endPct)) {
+        const dxPx = (startPct - endPct) / 100 * fishCluster.getBoundingClientRect().width;
+        front.animate(
+          [{ transform: `translateX(${dxPx.toFixed(1)}px)` }, { transform: 'translateX(0px)' }],
+          { duration: EMERGE_MS, easing: EMERGE_EASE }
+        );
+      }
     }
     if (grow && front.animate) {
       front.animate(
@@ -4010,7 +4037,8 @@ function spawnFish(color, laneIndex, startLeftPct = 100) {
   applyFishArt(fish, color);
   positionFishInLane(fish, laneIndex, { animate: false });
   fish.style.left = startLeftPct + '%';
-  fish.style.animationDelay = (-Math.random() * 2).toFixed(2) + 's';
+  // Delay belongs to the ART (the float keyframes run there now).
+  art.style.animationDelay = (-Math.random() * 2).toFixed(2) + 's';
   game.appendChild(fish);
   return fish;
 }
@@ -4346,6 +4374,20 @@ function _currentFishLeftPct(fish) {
   return ((fishRect.left - gameRect.left) / gameRect.width) * 100;
 }
 
+/* The journey is a fill-forwards WAAPI transform (see startFishJourney).
+   Every code path that freezes a fish by snapping style.left MUST cancel
+   it right after reading the visual position — otherwise the held
+   transform keeps offsetting the fish from its new anchor. Read gBCR
+   first, then cancel, then write left, all in the same JS turn so no
+   intermediate frame can paint. */
+function _stopJourneyAnim(fish) {
+  const a = fish._journeyAnim;
+  if (a) {
+    try { a.cancel(); } catch (_) {}
+    fish._journeyAnim = null;
+  }
+}
+
 /* Per-color tint for the wrong-stream water burst. Painted as the
    inner radial-gradient stop via the --wrong-burst-color CSS var so
    the burst reads as a colored splash matching the offending fish. */
@@ -4422,6 +4464,7 @@ function freezeAllMovingFishForWrong() {
     _stopCollisionWatch(f);
 
     const x = _currentFishLeftPct(f);
+    _stopJourneyAnim(f);
     f.style.transition = 'none';
     f.style.left = x.toFixed(4) + '%';
     f.dataset.frozenForWrongPopup = '1';
@@ -4486,6 +4529,7 @@ async function playWrongWavePush(fish) {
   const currentLeft = _currentFishLeftPct(fish);
   const frozenLeft = Math.max(minX, Math.min(maxX, currentLeft));
 
+  _stopJourneyAnim(fish);
   fish.style.transition = 'none';
   fish.style.left = `${frozenLeft.toFixed(4)}%`;
   fish.offsetWidth;
@@ -4782,6 +4826,15 @@ async function playPondArcJump(fish, laneColor) {
 
   const startTs = performance.now();
 
+  // Same compositor-only pattern as animateJumpArc: left/top stay pinned
+  // at the takeoff anchor; each frame writes transform only, and the
+  // landing block right below commits the final left/top in one go.
+  const pxPerX = gameRect.width / 100;
+  const pxPerY = gameRect.height / 100;
+  fish.style.transition = 'none';
+  fish.style.left = startX.toFixed(4) + '%';
+  fish.style.top  = startY.toFixed(4) + '%';
+
   await new Promise(resolve => {
     function frame(now) {
       const t = Math.min(1, (now - startTs) / HOP_MS);
@@ -4790,16 +4843,14 @@ async function playPondArcJump(fish, laneColor) {
         ? 2 * t * t
         : 1 - Math.pow(-2 * t + 2, 2) / 2;
 
-      const x = startX + (landingX - startX) * ease;
-      const y = startY + (landingY - startY) * ease;
+      const dx = (landingX - startX) * ease * pxPerX;
+      const dy = (landingY - startY) * ease * pxPerY;
       // Sin-curve vertical lift — clean visible arc on top of y travel.
       const arcPx = -Math.sin(t * Math.PI) * HOP_ARC_PX;
       const rotate = Math.sin(t * Math.PI) * -8;
 
-      fish.style.transition = 'none';
-      fish.style.left = x.toFixed(4) + '%';
-      fish.style.top  = y.toFixed(4) + '%';
-      fish.style.transform = `translateY(${arcPx}px) rotate(${rotate}deg)`;
+      fish.style.transform =
+        `translate(${dx.toFixed(2)}px, ${(dy + arcPx).toFixed(2)}px) rotate(${rotate}deg)`;
 
       if (t < 1) requestAnimationFrame(frame);
       else resolve();
@@ -4878,6 +4929,14 @@ function animateJumpArc(fish, endLane, options = {}) {
     const duration = options.duration || 480;
     const jumpHeight = options.jumpHeight || 95;
 
+    // left/top stay pinned at the START anchor for the whole hop; every
+    // frame writes ONLY transform (compositor layer move, no page layout).
+    // Writing left/top per frame re-laid-out the document 60×/sec — a big
+    // slice of the tablet stutter. Stage px measured once up front.
+    const gameRect = game.getBoundingClientRect();
+    const pxPerX = gameRect.width / 100;
+    const pxPerY = gameRect.height / 100;
+
     const start = performance.now();
 
     function frame(now) {
@@ -4887,20 +4946,21 @@ function animateJumpArc(fish, endLane, options = {}) {
         ? 2 * t * t
         : 1 - Math.pow(-2 * t + 2, 2) / 2;
 
-      const x = startX + (endX - startX) * ease;
-      const y = startY + (endY - startY) * ease;
+      const dx = (endX - startX) * ease * pxPerX;
+      const dy = (endY - startY) * ease * pxPerY;
 
       // Vertical arc + slight rotation. NO scale — fish width stays constant.
       const arcPx = -Math.sin(t * Math.PI) * jumpHeight;
       const rotate = Math.sin(t * Math.PI) * -12;
 
-      fish.style.left = x + "%";
-      fish.style.top = y + "%";
-      fish.style.transform = `translateY(${arcPx}px) rotate(${rotate}deg)`;
+      fish.style.transform =
+        `translate(${dx.toFixed(2)}px, ${(dy + arcPx).toFixed(2)}px) rotate(${rotate}deg)`;
 
       if (t < 1) {
         requestAnimationFrame(frame);
       } else {
+        // Commit the landing as the new static anchor, then drop the
+        // transform in the same JS turn — no intermediate paint.
         fish.style.left = endX + "%";
         fish.style.top = endY + "%";
         fish.style.transform = "";
@@ -4928,7 +4988,8 @@ function positionFishInLane(fish, laneIndex, opts = {}) {
 
     // Snap to OLD visual position before kicking off the arc so the
     // animation interpolates left/top from old → new directly, not
-    // from the in-flight transition value.
+    // from the in-flight journey value.
+    _stopJourneyAnim(fish);
     fish.style.transition = 'none';
     fish.style.top  = oldTop + '%';
     fish.style.left = currentLeftPct.toFixed(4) + '%';
@@ -5049,6 +5110,7 @@ async function onTutorialFishReachedPond(fish) {
 
   // Freeze at the contact point.
   const contactLeftPct = _currentFishLeftPct(fish);
+  _stopJourneyAnim(fish);
   fish.style.transition = 'none';
   fish.style.left = contactLeftPct.toFixed(4) + '%';
   fish.offsetWidth;
@@ -5817,25 +5879,32 @@ function _promoteCrowdFish(color, laneIdx, handoffLeft = ROUND_HANDOFF_LEFT) {
   const targetTop  = realCy - wrapHpct / 2;
   const artEl = sel.querySelector('.ocean-fish-art');
 
-  // After the small crowd-sized fish has painted, swim it forward (left/top) AND
-  // grow it from crowd size (scale 1) up to gameplay size — so it visibly starts
-  // the SAME size as the rest of the crowd and gets bigger as it comes toward
-  // you. The grow uses the Web Animations API (reliable; a plain CSS transition
-  // was collapsing into the first paint and popping straight to full size).
+  // After the small crowd-sized fish has painted, swim it forward AND grow it
+  // from crowd size (scale 1) up to gameplay size — so it visibly starts the
+  // SAME size as the rest of the crowd and gets bigger as it comes toward you.
+  // The swim is FLIP-style: left/top are committed to the DESTINATION once
+  // (one layout), and a wrapper-transform animation carries the fish from the
+  // crowd spot to identity. Animating left/top here re-laid-out the page every
+  // frame for 1.7s — exactly the "fish entering from the side lags" report.
+  // The confused bob starts when the glide lands (bob and glide share the
+  // wrapper transform, so they must run in sequence, not together).
   const SWIM_MS = 1700;                                   // slower, more graceful emerge from the crowd
   const SWIM_EASE = 'cubic-bezier(.22,.61,.36,1)';        // gentle ease-out (smooth decel)
   const opt = { duration: SWIM_MS, easing: SWIM_EASE, fill: 'forwards' };
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    // Swim forward (wrapper left/top) — WAAPI so it actually animates from the
-    // crowd spot instead of snapping to the target.
-    if (sel.animate) {
-      sel.animate([{ left: leftPct.toFixed(2) + '%', top: topPct.toFixed(2) + '%' },
-                   { left: targetLeft.toFixed(2) + '%', top: targetTop.toFixed(2) + '%' }], opt);
-    } else {
-      sel.style.transition = `left ${SWIM_MS}ms ${SWIM_EASE}, top ${SWIM_MS}ms ${SWIM_EASE}`;
-    }
-    sel.style.left = targetLeft.toFixed(2) + '%';   // committed end state (also where WAAPI holds)
+    sel.style.left = targetLeft.toFixed(2) + '%';   // committed end state
     sel.style.top  = targetTop.toFixed(2) + '%';
+    const dxPx = (leftPct - targetLeft) / 100 * g.width;
+    const dyPx = (topPct  - targetTop)  / 100 * g.height;
+    if (sel.animate) {
+      const glide = sel.animate(
+        [{ transform: `translate(${dxPx.toFixed(1)}px, ${dyPx.toFixed(1)}px)` },
+         { transform: 'translate(0px, 0px)' }],
+        { duration: SWIM_MS, easing: SWIM_EASE });
+      glide.onfinish = () => sel.classList.add('bob');
+    } else {
+      sel.classList.add('bob');
+    }
     // Grow (inner art scale 1 → gameplay size) — WAAPI so it visibly starts at
     // the crowd size and gets bigger as it comes toward you.
     if (artEl && artEl.animate) {
@@ -5845,7 +5914,6 @@ function _promoteCrowdFish(color, laneIdx, handoffLeft = ROUND_HANDOFF_LEFT) {
       artEl.style.transition = `transform ${SWIM_MS}ms ${SWIM_EASE}`;
       artEl.style.transform = `scale(${scale.toFixed(3)})`;
     }
-    sel.classList.add('bob');
   }));
   return sel;
 }
@@ -5929,6 +5997,7 @@ async function _runRoundIntro() {
       if (realFish && p) {
         if (realFish.dataset.timer) { clearTimeout(parseInt(realFish.dataset.timer)); realFish.dataset.timer = ''; }
         _stopCollisionWatch(realFish);
+        _stopJourneyAnim(realFish);
         realFish.style.transition = 'none';
         realFish.style.left = handoffLefts[k] + '%';   // lane top already set by spawn
         realFish.offsetWidth;                           // commit before re-journey
@@ -5968,6 +6037,7 @@ function startFishJourney(fish, secondsOverride) {
   // so the fish swims left at the same visual rate regardless of
   // where it currently is or where it spawned.
   const currentLeft = _currentFishLeftPct(fish);
+  _stopJourneyAnim(fish);
   const target = -12;
   const distance = Math.max(0.1, currentLeft - target);
   // Speed up only the homeward leg once the fish is already in its
@@ -5981,9 +6051,19 @@ function startFishJourney(fish, secondsOverride) {
   const seconds = secondsOverride != null
     ? secondsOverride
     : distance / speed;
-  fish.style.transition = `left ${seconds}s linear`;
-  fish.offsetWidth;
-  requestAnimationFrame(() => { fish.style.left = target + '%'; });
+  // Commit the current spot as the static anchor, then glide with a
+  // compositor-driven transform. A `left` transition re-ran layout on
+  // the whole page every frame of every swim — the biggest source of
+  // the tablet stutter. getBoundingClientRect() includes the animated
+  // transform, so the collision watch and every freeze site keep
+  // reading the true visual position.
+  fish.style.transition = 'none';
+  fish.style.left = currentLeft.toFixed(4) + '%';
+  const deltaPx = -(distance / 100) * game.getBoundingClientRect().width;
+  fish._journeyAnim = fish.animate(
+    [{ transform: 'translateX(0px)' }, { transform: `translateX(${deltaPx.toFixed(1)}px)` }],
+    { duration: seconds * 1000, easing: 'linear', fill: 'forwards' }
+  );
   // Safety fallback timer — collision watch is the primary trigger.
   const arrival = setTimeout(() => _dispatchFishArrival(fish), seconds * 1000 + 200);
   fish.dataset.timer = arrival;
@@ -6073,6 +6153,7 @@ async function onFishReachedEnd(fish) {
     fish.dataset.timer = '';
   }
   const contactLeftPct = _currentFishLeftPct(fish);
+  _stopJourneyAnim(fish);
   fish.style.transition = 'none';
   fish.style.left = contactLeftPct.toFixed(4) + '%';
   fish.offsetWidth;
