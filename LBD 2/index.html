@@ -674,9 +674,18 @@
     animation:fishIdle 3.2s ease-in-out infinite,
               fishShake 3.6s ease-in-out infinite;
   }
+  /* The wiggle that says "tap me". The 0/80/85/100% stops used to interpolate
+     `filter: brightness()` — an animated filter re-rasterizes the sprite every
+     frame, and this animation is infinite and runs on EVERY tappable fish in the
+     pond at once (up to eight), which is exactly the shape of stutter this
+     project has already stripped out everywhere else. The brightness blip is
+     gone; the wiggle it accompanied is untouched.
+
+     Deliberately no 0%/100% transform stop: this animation is listed AFTER
+     fishIdle, so for the frames it does not declare, the transform falls back to
+     fishIdle's value and the gentle bob keeps playing between wiggles. Adding
+     neutral stops here would cancel that bob. */
   @keyframes fishShake{
-    0%,80%,100%{filter:none;}
-    85%{filter:brightness(1.18);}
     88%{transform:translateY(-3px) rotate(6deg);}
     92%{transform:translateY(-3px) rotate(-6deg);}
     96%{transform:translateY(0) rotate(3deg);}
@@ -893,34 +902,37 @@
     width:23%;
     cursor:pointer;
     background:transparent;border:none;padding:0;
-    /* Light-blue highlight glow so the button pops against the sand. */
-    filter:drop-shadow(0 8px 14px rgba(0,0,0,.3))
-           drop-shadow(0 0 6px rgba(160,225,255,1))
-           drop-shadow(0 0 14px rgba(160,225,255,.9))
-           drop-shadow(0 0 30px rgba(160,225,255,.65));
-    animation:letsGoGlow 1.6s ease-in-out infinite;
     transition:transform .2s ease;
     z-index:10;
     line-height:0;
   }
-  .lets-go-btn img{width:100%;height:auto;display:block;}
-  .lets-go-btn:hover{animation:letsGoGlow 1.6s ease-in-out infinite, letsGoPulse 1s ease-in-out infinite;}
+  /* Glow + breathing live TOGETHER on the img, not split across wrapper and
+     child. The glow used to be an `animation:letsGoGlow` that interpolated a
+     four-layer drop-shadow (out to a 42px blur) on the wrapper — a full
+     re-rasterization of the button every single frame, forever, on the first
+     screen the tablet ever draws. Now the drop-shadow list is STATIC (rasterized
+     once) and only a transform breathes, which the compositor animates for free.
+     Same trade the rest of this project already made for the fish, the ocean
+     shoal and LBD 1's buttons. */
+  .lets-go-btn img{
+    width:100%;height:auto;display:block;
+    filter:drop-shadow(0 8px 14px rgba(0,0,0,.3))
+           drop-shadow(0 0 8px rgba(160,225,255,1))
+           drop-shadow(0 0 18px rgba(160,225,255,.95))
+           drop-shadow(0 0 36px rgba(160,225,255,.7));
+    animation:letsGoBreathe 1.6s ease-in-out infinite;
+  }
+  /* Press feedback stays on the WRAPPER so it cannot fight the img's breathing
+     animation for the transform property (an animation always beats a plain
+     declaration — putting both on one element would kill the press response). */
   .lets-go-btn:active{transform:scale(.95);}
-  @keyframes letsGoPulse{
+  @keyframes letsGoBreathe{
     0%,100%{transform:scale(1);}
-    50%{transform:scale(1.08);}
+    50%{transform:scale(1.035);}
   }
-  /* Breathing light-blue glow — draws the eye to the start button. The dim
-     and bright phases are far apart so the pulse reads clearly. */
-  @keyframes letsGoGlow{
-    0%,100%{filter:drop-shadow(0 8px 14px rgba(0,0,0,.3))
-                   drop-shadow(0 0 5px rgba(160,225,255,.55))
-                   drop-shadow(0 0 10px rgba(160,225,255,.35));}
-    50%{filter:drop-shadow(0 8px 14px rgba(0,0,0,.3))
-               drop-shadow(0 0 8px rgba(160,225,255,1))
-               drop-shadow(0 0 18px rgba(160,225,255,.95))
-               drop-shadow(0 0 42px rgba(160,225,255,.8));}
-  }
+  /* (letsGoGlow / letsGoPulse removed — the glow is now the STATIC drop-shadow
+     list on .lets-go-btn img and the pulse is letsGoBreathe's transform. An
+     animated filter re-rasterized the button every frame on tablets.) */
 
   /* ===== Post-LBD WIN screen — an underwater, magical, kid-friendly grand
      finale. Deep-ocean backdrop with light rays + swaying sea plants, a
@@ -2931,6 +2943,27 @@ if (EMBEDDED) {
     viaEl(document.querySelector('#letsGoBtn img')),
   ]).then(lift);
   setTimeout(lift, 2500);   // hard ceiling — never leave the game invisible
+
+  /* ---- "I am painted" report (embedded only) ----
+     Decoding is not being ON SCREEN: a hidden iframe is laid out but never
+     rasterized, and the host starts loading this document as the page begins to
+     turn. So on arrival the art is decoded and the reveal transition has already
+     run, yet no tile exists — and what paints first is wrong (body's black, then
+     #game's bare background colour, then the art). The host therefore holds an
+     opaque copy of this game's title art over the frame until the message below.
+     Raster can only start when the host shows the stage, which is when it posts
+     `lbd-visible`, so we count from there: two presented frames plus a short
+     settle for a slow tablet. The host has its own ceiling if this never fires. */
+  if (window.parent !== window) {
+    window.addEventListener('message', function onVisible(e) {
+      const d = e && e.data;
+      if (!d || d.source !== 'lbd-host' || d.type !== 'lbd-visible') return;
+      window.removeEventListener('message', onVisible);
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(function () {
+        try { window.parent.postMessage({ source: 'lbd', type: 'lbd-painted' }, '*'); } catch (_) {}
+      }, 220)));
+    });
+  }
 })();
 
 /* First tap anywhere on the banner scene only unlocks audio (required by

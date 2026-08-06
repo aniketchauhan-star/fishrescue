@@ -1661,7 +1661,6 @@
     background: transparent;
     padding: 0;
     cursor: pointer;
-    filter: drop-shadow(0 14px 26px rgba(0,0,0,0.5));
   }
   .start-letsgo-btn:hover .start-letsgo { animation: letsGoPulse 1.15s ease-in-out infinite; }
   .start-letsgo-btn:active .start-letsgo { transform: scale(0.96); }
@@ -1677,6 +1676,12 @@
     user-select: none;
     pointer-events: none;
     transform: translateZ(0);
+    /* Drop-shadow lives HERE, on the element the pulse animates, not on the
+       button wrapper: a filter on a wrapper whose child runs an animation
+       re-rasterizes the sprite every frame. (Only the hover pulse triggers it,
+       so this was latent on tablets — but it is the same shape of bug this
+       project has fixed repeatedly, so it goes the same way.) */
+    filter: drop-shadow(0 14px 26px rgba(0,0,0,0.5));
   }
   /* Gogo the genie floats on the open-sky left side of the title,
      vertically centered on the stage. The idle bob is transform-only
@@ -6831,6 +6836,33 @@ window.addEventListener('resize', () => {
   const parts = ['startBanner', 'startGenie', 'startLetsGo'].map(id => document.getElementById(id));
   Promise.all(parts.map(ready)).then(lift);
   setTimeout(lift, 2500);   // hard ceiling — never leave the game invisible
+
+  /* ---- "I am painted" report (embedded only) ----
+     Decoding is not the same as being ON SCREEN. A browser lays out a hidden
+     iframe but never RASTERIZES it, and the host begins loading this document as
+     the page starts to turn — so by the time the reader arrives, this document
+     has decoded its art and run its reveal transition, but not one tile of it
+     exists. Whatever paints first in that window is wrong: `body`'s black, then
+     `.game`'s bare sandy background colour, then finally the art. That is the QA
+     report ("empty background texture, then the logo and UI pop in", "screen
+     momentarily turns black").
+
+     So the host keeps an opaque copy of this game's title art over the frame and
+     waits for the message below before cross-fading it off. Raster can only
+     begin once the host has shown the stage, which is exactly when it posts
+     `lbd-visible` — so we start counting from there: two presented frames (the
+     ones the raster lands in) plus a short settle for a slow tablet. The host
+     also has its own ceiling, so a missing report only costs a plain reveal. */
+  if (window.parent !== window) {
+    window.addEventListener('message', function onVisible(e) {
+      const d = e && e.data;
+      if (!d || d.source !== 'lbd-host' || d.type !== 'lbd-visible') return;
+      window.removeEventListener('message', onVisible);
+      requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(function () {
+        try { window.parent.postMessage({ source: 'lbd', type: 'lbd-painted' }, '*'); } catch (_) {}
+      }, 220)));
+    });
+  }
 })();
 
 /* ---------- Banner (title) screen voice-over ----------

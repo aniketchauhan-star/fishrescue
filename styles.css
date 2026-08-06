@@ -1029,6 +1029,36 @@
     opacity: 0; visibility: hidden; pointer-events: none;
     transition: opacity 0.3s ease;      /* placement SNAPS; only the fade animates by default */
   }
+  /* PREWARM — the state the stage sits in while the page is still turning toward
+     the game. Real page-rect geometry (JS sets it) and `visibility: visible`, so
+     the game's document lays out, sizes its art, decodes it and rasterizes at its
+     FINAL size during the ~1150ms of page-turn animation; `opacity: 0` keeps all
+     of that off screen, and the base rule's `pointer-events: none` still holds.
+
+     Without this the stage stayed 0x0 / visibility:hidden for the whole turn, so
+     the game booted at a ZERO-SIZE viewport — its own boot gate (which waits for
+     the title art to decode before revealing) completed while there was nothing
+     to reveal into, and the iframe's first real-size layout + raster only began
+     in the same frame it was revealed. Measured: the iframe's content did not
+     paint until ~450-700ms AFTER the page had landed, which is the reported
+     "blank texture, then the logo and UI pop in" (the logo appears continuous
+     only because the leaf's poster is the same title art — the genie and
+     "Let's Go" are the iframe's own paint, so they were what visibly popped).
+     Prewarming makes the reveal a pure opacity flip over an already-painted
+     frame.
+
+     The opacity is 0.01 and NOT 0 on purpose. A fully transparent subtree is
+     laid out but never rasterized — Chrome skips painting it — so `opacity: 0`
+     bought the correct layout and still left the whole raster to the reveal
+     frame (measured: the genie/button pixels arrived ~400ms after the stage was
+     already fully opaque). A hair of opacity keeps the layer in the paint path,
+     so the tiles exist before they are needed. 1% of the game's own title art
+     blended over the leaf's poster — which is that same title art — is not
+     perceptible, and it is only on screen while the page is mid-turn. */
+  .lbd-stage.prewarm { visibility: visible; opacity: 0.01; }
+  /* Declared AFTER .prewarm so it wins at equal specificity. JS swaps the two in
+     one synchronous block, so no frame should ever see both — but if it ever
+     does, "revealed" must beat "prewarming", not the other way round. */
   .lbd-stage.visible { opacity: 1; visibility: visible; pointer-events: auto; }
   /* Enable the box-morph transition ONLY while expanding to / shrinking from full
      screen — so simply LANDING on the page shows the game at page size instead of
@@ -1051,6 +1081,22 @@
     position: absolute; inset: 0; width: 100%; height: 100%;
     border: 0; display: block; background: #0a0f2d;
   }
+  /* Sits ABOVE the iframe and hides the game's first-paint window. JS fills in
+     the background-image (the page's poster = the game's title art) and drops
+     `.gone` once the game posts `lbd-painted`. Opaque by default so a stage that
+     is revealed before the game has painted never shows the raw iframe. */
+  .lbd-cover {
+    position: absolute; inset: 0; z-index: 2;
+    background-position: center; background-size: cover; background-repeat: no-repeat;
+    background-color: #0a0f2d;
+    pointer-events: none;
+    opacity: 1;
+    /* Unhurried on purpose: even if a slow tablet is still rasterizing when the
+       game reports in, a cover that is still mostly opaque keeps the hand-over
+       imperceptible instead of revealing a half-painted frame. */
+    transition: opacity 300ms ease;
+  }
+  .lbd-cover.gone { opacity: 0; }
   /* While the game is full screen, get the book chrome out of the way. */
   body.lbd-fullscreen .corner-arrow { display: none !important; }
   /* And stop PAINTING the whole 3D book under the opaque game: its layers

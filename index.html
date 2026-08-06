@@ -171,6 +171,14 @@
      JS loads the CURRENT lbd page's game into it and toggles .fullscreen. -->
 <div class="lbd-stage" id="lbdStage" aria-hidden="true">
   <iframe id="lbdFrame" title="Game" allow="autoplay; fullscreen" allowfullscreen></iframe>
+  <!-- Opaque stand-in painted ON TOP of the iframe, holding the game's own title
+       art (the same poster the page leaf shows). A browser does not rasterize a
+       hidden iframe, so the game's first real paint can only happen once the
+       stage is on screen — and until those tiles land the iframe shows its own
+       unpainted state (black body, then the sandy background colour). This cover
+       occupies exactly that window: the stage is revealed with the cover opaque,
+       and the cover only fades once the game reports it has actually painted. -->
+  <div class="lbd-cover" id="lbdCover" aria-hidden="true"></div>
 </div>
 
 <!-- Inlined one-shot SFX (base64) for glitch-free Web Audio playback on file:// -->
