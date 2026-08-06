@@ -1,5 +1,5 @@
 {
-  "_comment": "Every image/audio file the game references (from FISH_IMG / WRONG_FISH_IMG / FISH_JUMP_GIF / GENIE JS configs, <audio> elements, inline CSS url(...) and HTML src attributes). Order = warm-up priority: intro screen first, huge stream SVGs and music last. Paths are pre-URL-encoded, relative to this folder. Used by the flipbook's background prefetcher and by embed-bridge.js.",
+  "_comment": "Every image/audio file the game references (from FISH_IMG / WRONG_FISH_IMG / FISH_JUMP_GIF / GENIE JS configs, <audio> elements, inline CSS url(...) and HTML src attributes). Order = warm-up priority: intro screen first, stream lanes and music last. Paths are pre-URL-encoded, relative to this folder. Used by the flipbook's background prefetcher and by embed-bridge.js. The *-box.svg entries are gone because the target boxes are CSS gradients now, and the lane/hand art is WebP instead of SVG.",
   "images": [
     "assets/Bgm.webp",
     "assets/genie.webp",
@@ -11,11 +11,7 @@
     "assets/DOWN.webp",
     "assets/PRESSED-UP.webp",
     "assets/PRESSED-DOWN.webp",
-    "assets/HandNudge.svg",
-    "assets/green-box.svg",
-    "assets/red-box.svg",
-    "assets/yellow-box.svg",
-    "assets/pink-box.svg",
+    "assets/HandNudge.webp",
     "assets/fish-green.webp",
     "assets/fish-red.webp",
     "assets/fish-yellow.webp",
@@ -35,10 +31,10 @@
     "assets/red-fish-anime.webp",
     "assets/yellow-fish-anime.webp",
     "assets/pink-fish-anime.webp",
-    "assets/green.svg",
-    "assets/red.svg",
-    "assets/yellow.svg",
-    "assets/pink.svg"
+    "assets/green-stream.webp",
+    "assets/red-stream.webp",
+    "assets/yellow-stream.webp",
+    "assets/pink-stream.webp"
   ],
   "audio": [
     "audios/Title-%20THE%20FISH%20MIX-UP.ogg",

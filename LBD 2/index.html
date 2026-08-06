@@ -1,5 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<!-- `booting` is set here in the MARKUP, not by script, so it is in effect from
+     the very first style resolution — a class added by JS would land at least
+     one paint too late, and that one paint is the bug. Dropped once the title
+     art has decoded (see the boot gate at the end of the script). -->
+<html lang="en" class="booting">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -25,6 +29,29 @@
 <style>
   *{box-sizing:border-box;margin:0;padding:0;}
   html,body{height:100%;overflow:hidden;font-family:'Lilita One','Comic Sans MS',system-ui,sans-serif;}
+
+  /* ---- BOOT GATE ------------------------------------------------------
+     Nothing paints until the title art has decoded.
+
+     Otherwise the document paints as soon as CSS is parsed: #game's sandy
+     bg.webp and .start-banner's flat #4aa8f2 stand-in show first, then the
+     real banner, Gogo and the "Let's Go" button pop in as their images land.
+     Embedded in the flipbook that reads as "the page uncurls to reveal an
+     empty background texture first, followed by an abrupt pop-in of the game
+     logo and UI elements".
+
+     While booting, html/body/#game are transparent, so the HOST's backdrop
+     shows instead of a half-built title screen. The host paints this game's
+     own Bgm.webp, cover-fit, on the same 16:9 rect #game occupies (and this
+     Bgm.webp is exactly 16:9), so the reveal replaces it with an identical
+     image — only Gogo and the button, which the backdrop cannot contain,
+     visibly fade in over 280ms.
+
+     opacity, not visibility/display: layout stays intact so every measurement
+     the game makes during boot is real, and the reveal can be a cross-fade. */
+  html.booting,html.booting body{background:transparent !important;}
+  html.booting #game{opacity:0;pointer-events:none;}
+  #game{transition:opacity 280ms ease;}
   body{
     background:#000;
     display:flex;align-items:center;justify-content:center;
@@ -931,8 +958,18 @@
   .win-next-btn svg{width:.9em;height:.9em;fill:#fff;display:block;
     filter:drop-shadow(0 2px 2px rgba(0,60,30,.4));}
   /* Pulsing glow lives on a pseudo-element whose OPACITY animates (composited)
-     — animating the button's own box-shadow repainted it every frame. */
-  .win-next-btn{position:relative;}
+     — animating the button's own box-shadow repainted it every frame.
+     NB: this block used to also carry `.win-next-btn{position:relative;}` so the
+     ::after had something to anchor to. It did not need it — the rule above is
+     already `position:absolute`, which is just as valid a containing block — and
+     because it came LATER it won the cascade and replaced that absolute
+     positioning. `right:5%; bottom:9%` then stopped meaning "sit at the
+     bottom-right of the stage" and started meaning "shift 5% left and 9% up from
+     wherever you land in normal flow", which put the button off the top-left
+     corner of the screen (measured: x=-2, y=-59 on a 1280x800 stage). The Next
+     button was being shown correctly the whole time — opacity 1, pointer-events
+     auto — just rendered outside the visible area, so the player could never
+     leave the game. Do not reintroduce a position declaration here. */
   .win-next-btn::after{
     content:'';position:absolute;inset:-2px;border-radius:999px;
     box-shadow:0 0 16px rgba(150,255,190,.95),
@@ -2826,16 +2863,75 @@ whenLoaded(preloadImages);
 /* ============ INIT ============ */
 fillSelectionPonds();
 
-/* 0.5s after the page loads, start the background music and greet the child
-   with the banner VO. Both attempt to autoplay; if the browser blocks audio
-   until a user gesture, startBgMusic retries on the first interaction and the
-   banner line falls back the same way. The music file is ~3 MB, so it too
-   waits for 'load' rather than racing the banner artwork. */
-whenLoaded(() => setTimeout(() => {
+/* Start the background music and greet the child with the banner VO. Both
+   attempt to autoplay; if the browser blocks audio until a user gesture,
+   startBgMusic retries on the first interaction and the banner line falls back
+   the same way. The music file is ~3 MB, so it waits for 'load' rather than
+   racing the banner artwork.
+
+   WHEN this fires depends on whether we are embedded. Standalone, 0.5s after
+   load — loading the page IS arriving at it. Inside the flipbook, the host now
+   starts loading this document as the page BEGINS to turn (so the game can be
+   fully booted before the turn finishes), and a fixed timer would play music
+   and narration over the page-turn animation. The host posts `lbd-visible`
+   once the book has landed on this page; that is what releases the audio. The
+   fallback timer covers an older host that never posts, and is well clear of
+   the 1150ms page turn. */
+const EMBEDDED = window.parent !== window;
+let bootAudioReleased = false;
+function releaseBootAudio(){
+  if (bootAudioReleased) return;
+  bootAudioReleased = true;
   ensureAudio();
   startBgMusic();
   tryAutoplayBannerVO();
-}, 500));
+}
+if (EMBEDDED) {
+  window.addEventListener('message', (e) => {
+    const d = e && e.data;
+    if (d && d.source === 'lbd-host' && d.type === 'lbd-visible') whenLoaded(releaseBootAudio);
+  });
+  whenLoaded(() => setTimeout(releaseBootAudio, 3000));
+} else {
+  whenLoaded(() => setTimeout(releaseBootAudio, 500));
+}
+
+/* ---------- Boot gate ----------
+   Hold the document invisible (see `html.booting` in the CSS) until the three
+   images the title screen is made of are decoded, so they arrive in one frame
+   instead of popping in one by one. decode() rather than load: `load` only
+   means the bytes arrived, and decoding a 1920x1080 WebP is itself main-thread
+   work that would otherwise land on the first paint. All three are already in
+   the HTTP cache here (the flipbook preloads them and warms them into the
+   subframe partition), so this resolves quickly.
+
+   The gate ALWAYS lifts — decode failure, missing element or slow device all
+   fall through to the timeout. An invisible game would be far worse than a
+   pop-in. The banner is a CSS background, so it is warmed through an Image()
+   rather than an element lookup. */
+(function bootGate(){
+  const html = document.documentElement;
+  let lifted = false;
+  const lift = () => { if (lifted) return; lifted = true; html.classList.remove('booting'); };
+  const viaImg = (src) => new Promise(r => {
+    const i = new Image();
+    i.onload = () => (i.decode ? i.decode().catch(()=>{}) : Promise.resolve()).then(r);
+    i.onerror = r;
+    i.src = src;
+  });
+  const viaEl = (el) => {
+    if (!el) return Promise.resolve();
+    if (el.decode) return el.decode().catch(()=>{});
+    if (el.complete) return Promise.resolve();
+    return new Promise(r => { el.addEventListener('load', r, {once:true}); el.addEventListener('error', r, {once:true}); });
+  };
+  Promise.all([
+    viaImg('assets/Bgm.webp'),                                   // .start-banner background
+    viaEl(document.querySelector('#screen-start .start-genie')),
+    viaEl(document.querySelector('#letsGoBtn img')),
+  ]).then(lift);
+  setTimeout(lift, 2500);   // hard ceiling — never leave the game invisible
+})();
 
 /* First tap anywhere on the banner scene only unlocks audio (required by
    browser autoplay policy) — it does NOT replay the banner line. Taps on the

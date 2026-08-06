@@ -390,6 +390,7 @@ let lbdFullscreen = false;   // is the overlay expanded to full screen right now
 let lbdWasOn      = false;   // was the overlay showing on the previous refresh?
 let lbdExiting    = false;   // guard so "complete" only advances once
 let lbdDone       = false;   // has this page's game reported "complete"? (gates NEXT)
+let lbdFrameVisibleArmed = false;  // is THIS page's game document up and safe to signal?
 let lbdFrameLoaded = false;  // has the game's document actually loaded? (a game that
                              // never loads is the ONLY thing that may release NEXT —
                              // see armInteractionWatchdog)
@@ -412,6 +413,7 @@ function ensureLbdLoaded() {
 function resetLbd() {
   if (!lbdFrame) return;
   lbdFrameLoaded = false;
+  lbdFrameVisibleArmed = false;   // next game must announce itself before we signal it
   lbdFrame.src = "about:blank";
   lbdFrame.dataset.loaded = "";
 }
@@ -425,6 +427,12 @@ if (lbdFrame) lbdFrame.addEventListener("load", function () {
   try { href = (lbdFrame.contentWindow && lbdFrame.contentWindow.location.href) || ""; } catch (_) {}
   if (href === "about:blank" || href === "") return;   // our own unload, not a game
   lbdFrameLoaded = true;
+  lbdFrameVisibleArmed = true;
+  // The game may have finished loading BEFORE the page finished turning (that
+  // is the point of loading during the turn). If we are already parked on the
+  // page, release its title narration now; otherwise updateLbdOverlay does it
+  // on arrival.
+  if (lbdWasOn) notifyLbdVisible();
   armInteractionWatchdog();
 });
 // Park the overlay exactly over the on-screen page rectangle (pre-LBD look).
@@ -451,10 +459,27 @@ function setLbdFullscreen(on) {
   clearTimeout(lbdAnimTimer);
   lbdAnimTimer = setTimeout(function () { lbdStage.classList.remove("lbd-anim"); }, 460);
 }
-// Show the overlay + LOAD the game ONLY once we've fully landed on an LBD page,
-// and UNLOAD it the moment we leave (so returning replays it fresh). The game is
-// never loaded on approach: it autoplays its voice-over / music as soon as it
-// loads, so loading early would leak game audio onto the previous page.
+// Show the overlay when we land on an LBD page, and UNLOAD it the moment we
+// leave (so returning replays it fresh).
+//
+// LOADING and SHOWING are deliberately split. The load starts the instant the
+// turn TOWARD the game begins; only the reveal waits for the turn to finish.
+// They used to be one step, both gated on `!animating`, which meant the game's
+// 280 KB document did not even begin parsing until FLIP_MS + 40 (1190ms) after
+// the turn started — so the page finished uncurling onto a game that had not
+// been asked for yet, and the title art visibly popped in afterwards. That is
+// the QA report: "page uncurls to reveal an empty background texture first,
+// followed by an abrupt pop-in of the game logo and UI elements."
+// Loading during the turn gives the game the whole 1150ms of page-turn
+// animation as a head start, and the leaf's poster (the game's own title art)
+// covers the stage for exactly that window.
+//
+// The reason the load used to wait — the game autoplays its title voice-over
+// shortly after boot, which would leak audio over the previous page — is
+// handled at the other end now: when embedded, the game holds that line until
+// the host posts `lbd-visible` (see the message listener below and
+// tryPlayBannerVO in each game).
+//
 // ON ARRIVAL the overlay sits exactly over the PAGE RECTANGLE, so the game's
 // title screen reads as a page of the book (arrows/home stay usable — the
 // reader can flip past without playing). Tapping the game's own Play /
@@ -463,13 +488,18 @@ function setLbdFullscreen(on) {
 // and the book auto-advances (exitLbd).
 function updateLbdOverlay() {
   if (!lbdStage) return;
-  const onLbd = opened && ready && !animating && isLbdPage(flipped);
+  const headingToLbd = opened && ready && isLbdPage(flipped);   // includes mid-turn
+  const onLbd = headingToLbd && !animating;                     // fully landed
+  // Begin the load as the turn starts. ensureLbdLoaded() is idempotent, and
+  // resetLbd() below only runs once we are off an LBD page, so a load started
+  // mid-turn is never torn down by the same turn that started it.
+  if (headingToLbd) ensureLbdLoaded();
   if (onLbd) {
-    ensureLbdLoaded();                    // load only now → sound starts when you REACH the page
     if (!lbdFullscreen) positionLbdStage();   // park over the page rect BEFORE revealing (no 0×0 flash)
     lbdStage.classList.add("visible");
     lbdStage.setAttribute("aria-hidden", "false");
     lbdWasOn = true;
+    notifyLbdVisible();                   // releases the game's title voice-over
   } else if (!lbdFullscreen) {           // never hide mid-game (we can't leave while fullscreen)
     lbdStage.classList.remove("visible");
     lbdStage.setAttribute("aria-hidden", "true");
@@ -478,6 +508,14 @@ function updateLbdOverlay() {
       resetLbd();                         // unload → stops all game audio immediately + fresh next visit
     }
   }
+}
+/* Tell the game it is actually on screen, so it can start its title narration.
+   Sent on arrival AND again on the iframe's load event, because the two can
+   land in either order now that loading begins during the turn: a fast load
+   lands before arrival, a slow one after. The game ignores duplicates. */
+function notifyLbdVisible() {
+  if (!lbdFrame || !lbdFrame.contentWindow || !lbdFrameVisibleArmed) return;
+  try { lbdFrame.contentWindow.postMessage({ source: "lbd-host", type: "lbd-visible" }, "*"); } catch (_) {}
 }
 // Game finished (or the temporary Skip was tapped): shrink out of full screen, then
 // automatically turn to the next page.
@@ -733,9 +771,16 @@ let flipped = 0;         // how many leaves are currently turned to the left
 let animating = false;   // guard so a new turn can't start mid-flip
 const FLIP_MS = 1150;    // keep in sync with --flip-ms in styles.css
 const COVER_OPEN_MS = 6000;  // keep in sync with the coverOpen animation in styles.css
+// When the swinging cover has stopped covering page 1. The coverOpen keyframes
+// put an easeOutQuint on the first 84%, so the board is past the page inside the
+// first second and the rest of the 6s is it settling flat off to the left.
+// Measured from screenshots of the real open sequence: fully clear by 900ms.
+// Page 1's clip starts here rather than at COVER_OPEN_MS — see openBook().
+const COVER_REVEAL_MS = 1100;
 const CLOSE_SETTLE_MS = 560;  // keep in sync with the bookSettle animation in styles.css
 const COVER_CLOSE_MS  = 2000; // Replay: cover swings shut (reverse open); sync with coverClose in styles.css
 let _openTimer = null;   // pending "cover finished opening" timer
+let _revealTimer = null; // pending "cover has cleared page 1 → start its clip" timer
 let _homeTimer = null;   // pending "cover finished closing → back to the cover" timer
 
 /* ---- Nav-control metrics probe -------------------------------------------
@@ -929,6 +974,14 @@ function primeVideo(i) {
   const v = leaf.querySelector("video.page-media");
   if (!v || v.dataset.primed) return;
   v.dataset.primed = "1";
+  // NB: refreshMedia's pause-every-other-video sweep runs on the very next line
+  // after primeVideo() and pauses this element synchronously, which does blunt
+  // the activation the note below describes. Letting the sweep skip it instead
+  // was tried and reverted: it leaves the next page's clip PLAYING off-screen
+  // (muted) until its promise settles, and a clip that accumulates time that
+  // way can be entered mid-stream. Silent-until-tapped is a smaller problem
+  // than a slide that does not start at 00:00, and playVideoNow already falls
+  // back to a muted play() if the sound-on one is refused.
   try {
     v.muted = true; v.preload = "auto";
     const p = v.play();                       // start within the gesture → element is "activated"
@@ -970,7 +1023,13 @@ function holdFirstFrame(i) {
 
 function refreshMedia() {
   const idx = flipped;                         // the front-most page right now
-  if (idx !== lastMediaIdx) {                  // NEW page arrival (incl. revisits)
+  // refreshMedia runs SEVERAL times per turn (flip start, flip end, and a
+  // settle re-assert), so "did we just arrive?" has to be a separate fact from
+  // "are we on this page?". Anything that must happen once per arrival — in
+  // particular rewinding the page's video — keys off this, or the flip-end call
+  // would restart a clip that has already been playing since the flip began.
+  const arrived = idx !== lastMediaIdx;        // NEW page arrival (incl. revisits)
+  if (arrived) {
     lastMediaIdx = idx;
     armBlink = true;                           // arm the video-end blink once per page
     // FIRST visit to a video page locks NEXT until its video finishes (see
@@ -992,11 +1051,18 @@ function refreshMedia() {
   // Buffer + gesture-unlock ONLY this page and the next (so the upcoming flip is
   // instant and keeps sound) — never all 25 videos at once.
   warmVideo(idx); warmVideo(idx + 1); primeVideo(idx + 1);
-  // Pause every video that is NOT the current page.
+  // Pause AND REWIND every video that is NOT the current page. Pausing alone
+  // left each clip parked at the exact frame it was interrupted on, so coming
+  // back to a page picked up mid-sentence instead of replaying the slide — the
+  // reported bug. Rewinding on the way OUT (rather than only on the way in)
+  // also means a leaf can never hold a half-played clip that some other code
+  // path might resume, and the poster frame is what shows if the page is
+  // glimpsed during a turn.
   leaves.forEach(function (leaf, i) {
     if (i === idx) return;
     const v = leaf.querySelector("video.page-media");
-    if (v) { try { v.pause(); } catch (_) {} }
+    if (!v) return;
+    try { v.pause(); v.currentTime = 0; } catch (_) {}
   });
   // Show/hide the LBD game BEFORE starting the page video: leaving a game page
   // unloads the game iframe (its audio context, rAF loops, unload handlers), and
@@ -1007,6 +1073,13 @@ function refreshMedia() {
   const cur = leaves[idx];
   const v = cur && cur.querySelector("video.page-media");
   if (v) {
+    // Entering a slide ALWAYS starts it from 00:00. The exit rewind above
+    // normally leaves it there already, but this covers every other way a clip
+    // can be mid-stream on arrival: a primed next-page video whose muted
+    // play() was still in flight, the blob→file error fallback restoring a
+    // saved position, or a tap that resumed it. Guarded by `arrived` so the
+    // flip-end and settle calls never restart a clip mid-playback.
+    if (arrived) { try { v.pause(); v.currentTime = 0; } catch (_) {} }
     const delayMs = (pages[idx] && pages[idx].delay) ? pages[idx].delay : 0;
     if (delayMs > 0) {
       // Already playing this page, or already counting down for it → leave it alone
@@ -1232,8 +1305,27 @@ function runOpenSequence() {
   // exactly when the book has fully opened. Starting it here made the
   // voice-over audible seconds before the illustration was on screen.
   holdFirstFrame(0); primeVideo(1);
+  // START PAGE 1's CLIP AS SOON AS THE COVER CLEARS IT — not when the swing
+  // finishes. The cover's rotation is heavily front-loaded (easeOutQuint over
+  // the first 84% of the keyframes), so it has swung past the page inside the
+  // first second; the remaining ~5s is the board settling flat to the left,
+  // where it no longer covers anything. Starting the clip at COVER_OPEN_MS+50
+  // meant the reader watched a fully-revealed but frozen first page for over
+  // five seconds after tapping Start — QA: "the first page video is not
+  // playing". Verified by screenshotting the open sequence: the page is
+  // completely clear of the cover by 900ms.
+  //
+  // This still honours the reason the clip was held in the first place — its
+  // narration must not run before the illustration is on screen — because the
+  // illustration IS on screen by now.
+  clearTimeout(_revealTimer);
+  _revealTimer = setTimeout(function () {
+    refreshMedia();                       // arms + plays page 1 (see `arrived`)
+  }, COVER_REVEAL_MS);
   // Once the cover has FULLY opened, park it, lift the pages above it, hand over
-  // pointer events, and mark the book READY.
+  // pointer events, and mark the book READY. The refreshMedia() here is now the
+  // idempotent second call — `arrived` is already false, so it re-asserts state
+  // without restarting the clip that has been playing since COVER_REVEAL_MS.
   clearTimeout(_openTimer);
   _openTimer = setTimeout(function () {
     coverScene.classList.add("parked");
@@ -1330,6 +1422,7 @@ function resetToStart() {
 function closeBookToCover(afterReset) {
   ready = false;                               // block flips during the close
   clearTimeout(_openTimer);
+  clearTimeout(_revealTimer);                  // never start page 1's clip into a closing book
   clearTimeout(_homeTimer);
   clearTimeout(interactionWatchdog);           // no stale interaction timer across a close
   hideFlipHint(); clearTimeout(idleHintTimer); clearTimeout(nudgeHideTimer);
