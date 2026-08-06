@@ -155,9 +155,11 @@
     transform-origin: 100% 50%;
     transition: transform 540ms cubic-bezier(.34, .02, .2, 1);
   }
-  /* The lanes are now <object> SVGs (so their internal animation runs). Strip
-     the default object chrome and make sure they never intercept taps meant
+  /* The lanes are static SVGs loaded via <img> (their internal animations
+     were removed for tablet perf, so no live <object> document is needed).
+     Strip any default chrome and make sure they never intercept taps meant
      for the streams/fish above them. */
+  img.stream-lane,
   object.stream-lane {
     border: 0;
     background: transparent;
@@ -439,7 +441,12 @@
     will-change: transform, opacity;
     z-index: 10;
     pointer-events: none;
-    filter: drop-shadow(0 4px 5px rgba(0,0,0,0.2));
+    /* NO filter here. The wrapper's children animate every frame (the .fish-art
+       bob), and a filter on an element whose SUBTREE changes must re-rasterize
+       the whole filtered sprite each frame — that per-fish re-blur was a big
+       slice of the gameplay stutter on tablets. The shadow lives on .fish-art
+       below: filter + transform animation on the SAME element rasterizes once
+       and then rides the compositor. */
   }
   .fish-art {
     position: absolute;
@@ -449,6 +456,7 @@
     object-fit: contain;
     display: block;
     pointer-events: none;
+    filter: drop-shadow(0 4px 5px rgba(0,0,0,0.2));
   }
   /* The idle bob lives on the INNER art, not the wrapper: the wrapper's
      transform is now the swim itself (compositor-driven translateX from
@@ -875,16 +883,31 @@
   .game.pulse-buttons .btn.highlight::before {
     animation-duration: 1.4s;
   }
-  .game.pulse-buttons .btn {
-    animation: buttonGlow 1.6s ease-in-out infinite;
+  /* Button glow/pulse WITHOUT animating `filter`: even an interpolating
+     drop-shadow list re-rasterizes the ~300px button bitmap every frame.
+     Instead, ::after holds a COPY of the button art (background: inherit)
+     with a STATIC glow filter — rasterized once — and only its opacity
+     breathes, which the compositor animates for free. z-index:-1 tucks the
+     glow copy behind the button's own art inside the button's stacking
+     context (the .btn base filter creates one). */
+  .btn::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: inherit;
+    z-index: -1;
+    opacity: 0;
+    pointer-events: none;
   }
-  /* Both frames share the same filter-function list (incl. the button's base
-     depth shadow) so the browser interpolates instead of discretely switching
-     filter pipelines every cycle — `none ↔ list` was a per-cycle re-raster
-     cliff AND dropped the base drop-shadow at the loop ends. */
-  @keyframes buttonGlow {
-    0%, 100% { filter: drop-shadow(0 10px 14px rgba(0,0,0,0.22)) brightness(1)    saturate(1); }
-    50%      { filter: drop-shadow(0 10px 14px rgba(0,0,0,0.22)) brightness(1.08) saturate(1.05); }
+  .game.pulse-buttons .btn::after {
+    filter:
+      drop-shadow(0 0 6px rgba(255,255,255,0.55))
+      drop-shadow(0 0 14px rgba(255,235,150,0.5));
+    animation: btnGlowBreathe 1.6s ease-in-out infinite;
+  }
+  @keyframes btnGlowBreathe {
+    0%, 100% { opacity: 0.15; }
+    50%      { opacity: 1; }
   }
 
   /* Per-color glow var — used by fish, pond target, and stream highlight
@@ -903,8 +926,9 @@
   .stream-highlight[data-color="pink"]   { --color-glow: rgba(255,120,210,0.85); --color-glow-soft: rgba(255,120,210,0.45); }
 
   /* Generic glow class — kid-friendly soft glow tinted by the per-color
-     var. Steady, no animation (use fishGlow keyframe variant for pulse). */
-  .fish.glow {
+     var. Steady, no animation. On .fish-art (not the wrapper) so the bob
+     animation composites instead of re-running the filter every frame. */
+  .fish.glow .fish-art {
     filter:
       drop-shadow(0 4px 5px rgba(0,0,0,0.2))
       drop-shadow(0 0 10px rgba(255,255,255,0.55))
@@ -919,9 +943,11 @@
   }
   .game.teach-pink .fish[data-color="pink"] {
     animation: fishFloat 2.6s ease-in-out infinite;
-    /* Steady glow instead of the old fishGlow filter pulse: animating a
-       3-layer drop-shadow re-blurred the fish sprite every frame on tablets.
-       The float bob still gives it life; the glow itself rasterizes once. */
+  }
+  /* Steady glow instead of the old fishGlow filter pulse: animating a
+     3-layer drop-shadow re-blurred the fish sprite every frame on tablets.
+     On the inner art (not the animated wrapper) so it rasterizes once. */
+  .game.teach-pink .fish[data-color="pink"] .fish-art {
     filter:
       drop-shadow(0 4px 5px rgba(0,0,0,0.2))
       drop-shadow(0 0 8px rgba(255,255,255,0.5))
@@ -1007,11 +1033,12 @@
     background-position: center;
     background-repeat: no-repeat;
     background-size: contain;
-    filter: drop-shadow(0 4px 6px rgba(0,0,0,0.22));
     will-change: transform, top;
   }
   .cluster-fish.back {
     width: 5.5%;
+    /* Filter + the bob on the SAME element — rasterizes once, then composites. */
+    filter: drop-shadow(0 4px 6px rgba(0,0,0,0.22));
     animation: clusterBob 2.6s ease-in-out infinite;
   }
   .cluster-fish.front {
@@ -1021,13 +1048,6 @@
        bob lives on the inner art, so bob and grow never fight one transform. */
     width: 8.8%;
     z-index: 5;
-    /* Gentle foreground depth — the pink leader reads as "in front" via
-       its larger size, a soft contact shadow and a faint rim light. We
-       deliberately keep this subtle (no heavy glow) so the background
-       ocean fish stay clearly visible just behind it, not washed out. */
-    filter:
-      drop-shadow(0 7px 9px rgba(0,0,0,0.30))
-      drop-shadow(0 0 8px rgba(255,255,255,0.45));
   }
   .cluster-fish.front .cluster-front-art {
     position: absolute;
@@ -1035,6 +1055,14 @@
     background-position: center;
     background-repeat: no-repeat;
     background-size: contain;
+    /* Gentle foreground depth — the pink leader reads as "in front" via
+       its larger size, a soft contact shadow and a faint rim light.
+       The filter lives HERE (on the drifting element, not its wrapper):
+       an animated child inside a filtered wrapper re-rasterized the whole
+       double drop-shadow every frame on tablets. */
+    filter:
+      drop-shadow(0 7px 9px rgba(0,0,0,0.30))
+      drop-shadow(0 0 8px rgba(255,255,255,0.45));
     animation: confusedDrift 2.6s ease-in-out infinite;   /* the confused up/down bob */
   }
   @keyframes clusterBob {
@@ -1067,7 +1095,9 @@
      siblings inside .game, so the general-sibling selector works. */
   .fish-cluster.show ~ .ocean .ocean-fish-art {
     opacity: 0.88;
-    filter: saturate(0.96) brightness(0.97);
+    /* Keep the base drop-shadow (it lives on this element now) while
+       desaturating, or the crowd would lose its shadows on cluster scenes. */
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.2)) saturate(0.96) brightness(0.97);
     transition: opacity 280ms ease, filter 280ms ease;
   }
 
@@ -1282,28 +1312,16 @@
      tutorial uses ONLY the hand-nudge icon to draw attention now. */
   .btn.highlight::before { display: none; }
 
-  /* Soft kid-friendly glow on the highlighted button. Filter-only so
-     it never fights the existing translateX(-50%) anchor or the
-     press transforms when the player taps. */
-  .btn.highlight {
-    animation: buttonHighlightGlow 1.4s ease-in-out infinite;
-  }
-  /* Keeps the button's base depth shadow in BOTH frames and matches the
-     filter-function lists, so the glow interpolates smoothly instead of
-     switching filter pipelines (and losing the depth shadow) every cycle. */
-  @keyframes buttonHighlightGlow {
-    0%, 100% {
-      filter:
-        drop-shadow(0 10px 14px rgba(0,0,0,0.22))
-        drop-shadow(0 0 6px rgba(255,255,255,0.45))
-        drop-shadow(0 0 12px rgba(94,190,255,0.35));
-    }
-    50% {
-      filter:
-        drop-shadow(0 10px 14px rgba(0,0,0,0.22))
-        drop-shadow(0 0 12px rgba(255,255,255,0.85))
-        drop-shadow(0 0 22px rgba(94,190,255,0.7));
-    }
+  /* Soft kid-friendly glow on the highlighted button. Static glow filter on
+     the ::after art-copy (rasterized once), opacity-only breathing — the old
+     animated drop-shadow list re-blurred the button every frame, right while
+     the player is being asked to tap it. The base depth shadow stays on the
+     button itself, untouched. */
+  .btn.highlight::after {
+    filter:
+      drop-shadow(0 0 10px rgba(255,255,255,0.8))
+      drop-shadow(0 0 20px rgba(94,190,255,0.65));
+    animation: btnGlowBreathe 1.4s ease-in-out infinite;
   }
 
   /* Hand-tap nudge — the HandNudge.svg art (white pointing hand + click ring)
@@ -1400,6 +1418,8 @@
   .promoted-fish .ocean-fish-art {
     animation: none;             /* stop the ambient float; the grow is driven via WAAPI in JS */
     transform-origin: center;    /* grow from the centre so the wrapper centre never moves */
+    filter: none;                /* the wrapper's drop-shadow is the shadow — the art now
+                                    carries one of its own in the ocean crowd, drop it here */
   }
   /* Clear up/down "confused" bob (not a tiny wiggle). */
   @keyframes introConfusedBob {
@@ -1434,7 +1454,10 @@
   .ocean-fish {
     position: absolute;
     aspect-ratio: 860/600;
-    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.2));
+    /* Shadow moved to .ocean-fish-art: with the filter up here, the art's
+       infinite float re-ran the drop-shadow (a full sprite re-raster) every
+       frame — ×17 crowd fish, on every ocean scene. On the animated element
+       itself it rasterizes once and the float composites. */
   }
   .ocean-fish-art {
     position: absolute;
@@ -1442,6 +1465,7 @@
     background-position: center;
     background-repeat: no-repeat;
     background-size: contain;
+    filter: drop-shadow(0 2px 3px rgba(0,0,0,0.2));
     animation: oceanFishFloat 3.6s ease-in-out infinite;
     will-change: transform;
   }
@@ -2164,10 +2188,14 @@
     <!-- Animated stream lanes. Loaded via <object> (not <img>) because an SVG
          referenced by <img> renders frozen — its internal CSS wave/bubble
          animation only runs when the SVG is a document/object/inline. -->
-    <object class="stream-lane green-stream"  type="image/svg+xml" data="assets/green.svg"  aria-hidden="true"></object>
-    <object class="stream-lane red-stream"    type="image/svg+xml" data="assets/red.svg"    aria-hidden="true"></object>
-    <object class="stream-lane yellow-stream" type="image/svg+xml" data="assets/yellow.svg" aria-hidden="true"></object>
-    <object class="stream-lane pink-stream"   type="image/svg+xml" data="assets/pink.svg"   aria-hidden="true"></object>
+    <!-- Lanes load as <img>, not <object>: their internal SVG animations were
+         removed for tablet perf, so a live SVG document per lane (4 separate
+         DOMs + style engines) bought nothing. An SVG-in-img rasterizes once
+         and is composited like any bitmap. -->
+    <img class="stream-lane green-stream"  src="assets/green.svg"  alt="" aria-hidden="true" />
+    <img class="stream-lane red-stream"    src="assets/red.svg"    alt="" aria-hidden="true" />
+    <img class="stream-lane yellow-stream" src="assets/yellow.svg" alt="" aria-hidden="true" />
+    <img class="stream-lane pink-stream"   src="assets/pink.svg"   alt="" aria-hidden="true" />
   </div>
 
   <div class="stream-bubbles" id="streamBubbles" aria-hidden="true"></div>
@@ -3410,7 +3438,12 @@ function playTutorialVO(name) {
   try {
     el.muted = false;
     el.volume = 1;
-    try { el.currentTime = 0; } catch (_) { /* metadata not ready yet */ }
+    // Only rewind when actually needed (replaying a clip): a seek right
+    // before play() adds real startup latency to Android's media pipeline,
+    // and on first play the element is already at 0.
+    if (el.currentTime > 0.01 || el.ended) {
+      try { el.currentTime = 0; } catch (_) { /* metadata not ready yet */ }
+    }
     const p = el.play();
     if (p && p.catch) p.catch(() => { /* autoplay still locked — typewriter runs solo */ });
   } catch (_) { /* audio unavailable */ }
@@ -5579,7 +5612,10 @@ function playWaterBubbleTransition() {
   // 55k-iteration sampler froze the main thread for hundreds of ms right at the
   // tutorial→game handoff — that WAS the momentary black screen on tablets. The
   // opaque .merge-backdrop guarantees full cover regardless of bubble count.
-  const TARGET = 170;
+  // Trimmed again (170 → 110) after QA still saw black flashes at this handoff
+  // on low-end Android: the transition runs in the same frames startMainGame
+  // tears down the tutorial and builds the level, so every layer counts.
+  const TARGET = 110;
   let attempts = 0;
   while (placed.length < TARGET && attempts++ < 9000) {
     // Place big bubbles first, then progressively much smaller ones so the little

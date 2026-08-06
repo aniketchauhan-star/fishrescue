@@ -49,12 +49,17 @@ const pages = [
   { type: "video", src: "assets/page-06.webm" },  // 6
   // Fish Mix-Up game — after page 6. Its title screen shows INSIDE the page;
   // tapping the game's Play expands it to fullscreen; auto-advances when done.
-  { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/bg.webp" },
+  // Poster = the game's own TITLE CARD art (not the bare sandy bg texture):
+  // the leaf face and the iframe backdrop both show it, so the page-turn
+  // uncurls straight onto what looks like the loaded title screen and the
+  // real game paints over it pixel-aligned (its .start-banner is the same
+  // cover-fit Bgm.webp). QA: "blank sandy page texture before the title".
+  { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/Bgm.webp" },
   { type: "video", src: "assets/page-07.webm" },  // 7
   { type: "video", src: "assets/page-08.webm" },  // 8
   // LBD 2 game — after page 8. Title screen INSIDE the page; "Let's Go" expands
   // it to fullscreen; auto-advances when finished; replays fresh when you return.
-  { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/bg.webp" },
+  { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/Bgm.webp" },
   { type: "video", src: "assets/page-09.webm" },  // 9
   { type: "video", src: "assets/page-10.webm" },  // 10
   { type: "end" },                                // THE END page (cream) + Replay
@@ -939,6 +944,30 @@ function primeVideo(i) {
   } catch (_) {}
 }
 
+/* Prime ONE page's video and PARK it on frame 0 (= its poster frame). Used for
+   the page the cover is about to reveal: the element must be activated inside
+   the user gesture (so the later sound-on play() is allowed), but neither its
+   frames nor its narration audio may run yet — both wait for the cover to
+   finish opening (the parked refreshMedia in runOpenSequence starts them).
+   Starting the clip the moment Play was tapped made the voice-over run under
+   the OS fullscreen blackout + the cover swing (QA: "audio plays early while
+   the screen is black"). */
+function holdFirstFrame(i) {
+  const leaf = leaves[i];
+  if (!leaf) return;
+  const v = leaf.querySelector("video.page-media");
+  if (!v) return;
+  const park = function () { try { v.pause(); v.currentTime = 0; } catch (_) {} };
+  if (v.dataset.primed) { park(); return; }     // already activated — just ensure it's parked
+  v.dataset.primed = "1";
+  try {
+    v.muted = true; v.preload = "auto";
+    const p = v.play();                         // activate within the gesture
+    if (p && p.then) p.then(park, park);
+    else park();
+  } catch (_) {}
+}
+
 function refreshMedia() {
   const idx = flipped;                         // the front-most page right now
   if (idx !== lastMediaIdx) {                  // NEW page arrival (incl. revisits)
@@ -1154,13 +1183,21 @@ function updateProgress() {
    gesture the Fullscreen API requires) and LEAVE fullscreen when back at the
    cover (Replay). Applies on every screen; silently no-ops where the
    browser blocks it (e.g. iPhone Safari can't fullscreen arbitrary elements). */
+/* Returns a promise that settles when the fullscreen request does: resolved =
+   granted (the viewport is about to transition), rejected = denied/unavailable
+   (no transition will happen). openBook uses this to time the cover swing. */
 function enterFullscreen() {
   try {
-    if (document.fullscreenElement || document.webkitFullscreenElement) return;
+    if (document.fullscreenElement || document.webkitFullscreenElement) return Promise.reject();
     var el = document.documentElement;
     var req = el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen || el.msRequestFullscreen;
-    if (req) { var p = req.call(el); if (p && p.catch) p.catch(function () {}); }
+    if (req) {
+      var p = req.call(el);
+      // Legacy vendor APIs return nothing — treat the request as granted.
+      return (p && p.then) ? p : Promise.resolve();
+    }
   } catch (_) {}
+  return Promise.reject();
 }
 function exitFullscreen() {
   try {
@@ -1189,8 +1226,12 @@ function runOpenSequence() {
   soundOn();
   resumeAudio();
   playCoverFlip();
-  primeVideo(0); primeVideo(1);         // unlock page 1 + 2 inside the gesture
-  refreshMedia();                       // start the page-1 video right away
+  // Unlock page 1 + 2, but PARK page 1 on its first frame: the reader watches
+  // the poster/frame-0 illustration through the whole cover swing, and the
+  // clip (with its baked narration) starts at the parked refreshMedia() below,
+  // exactly when the book has fully opened. Starting it here made the
+  // voice-over audible seconds before the illustration was on screen.
+  holdFirstFrame(0); primeVideo(1);
   // Once the cover has FULLY opened, park it, lift the pages above it, hand over
   // pointer events, and mark the book READY.
   clearTimeout(_openTimer);
@@ -1212,8 +1253,37 @@ function openBook() {
                            // programmatic opens wait for 100% just like the tap does
   if (opened) return;
   opened = true;
-  enterFullscreen();          // Play tap is a user gesture → allowed to go fullscreen
-  runOpenSequence();
+  // Instant tap feedback: the swing may start a few hundred ms from now (see
+  // below), so hide the Play button immediately or the tap looks ignored.
+  hint.classList.add("boot-hidden"); hint.classList.remove("boot-pop");
+  // Everything that needs the user gesture happens NOW, synchronously in the
+  // Play tap: audio unlock + page-1/2 media activation. The visual sequence
+  // below may start a few hundred ms later, outside the gesture.
+  soundOn();
+  resumeAudio();
+  holdFirstFrame(0); primeVideo(1);
+  // On tablets the OS fullscreen transition blanks the screen for a beat. If
+  // the cover swing starts underneath it, the reader sees black while the flip
+  // SFX (and, before the holdFirstFrame fix, the narration) already play — the
+  // QA "black screen with early audio". So: request fullscreen first, let the
+  // viewport transition land (+2 painted frames), THEN run the swing. Capped
+  // at 700ms so a denied/unsupported request can never stall the tap; the
+  // `started` latch makes the two paths race-safe.
+  var started = false;
+  var start = function () {
+    if (started) return;
+    started = true;
+    clearTimeout(cap);
+    runOpenSequence();
+  };
+  var cap = setTimeout(start, 700);
+  enterFullscreen().then(function () {
+    // Granted → give the viewport transition a beat, then wait for two
+    // painted frames so the swing's first frame lands on the new viewport.
+    setTimeout(function () {
+      requestAnimationFrame(function () { requestAnimationFrame(start); });
+    }, 180);
+  }, start);                  // denied/unavailable → no transition, open at once
 }
 
 /* ---- Reset the whole book to the START SCREEN: the CLOSED FRONT COVER + Play
@@ -1237,6 +1307,8 @@ function resetToStart() {
   flipbookEl.style.pointerEvents = "none";
   bookFloat.classList.remove("rest");          // resume the idle bob
   tapCatcher.style.pointerEvents = "auto";     // Play is tappable again
+  // Bring the Play button back (openBook hides it on tap for instant feedback).
+  hint.classList.remove("boot-hidden"); hint.classList.add("boot-pop");
   hideFlipHint(); clearTimeout(idleHintTimer); clearTimeout(nudgeHideTimer);
   // tear down any embedded game overlay (defensive — no stuck fullscreen game)
   if (lbdStage) {
