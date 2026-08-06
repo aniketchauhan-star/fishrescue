@@ -771,9 +771,16 @@ let flipped = 0;         // how many leaves are currently turned to the left
 let animating = false;   // guard so a new turn can't start mid-flip
 const FLIP_MS = 1150;    // keep in sync with --flip-ms in styles.css
 const COVER_OPEN_MS = 6000;  // keep in sync with the coverOpen animation in styles.css
+// When the swinging cover has stopped covering page 1. The coverOpen keyframes
+// put an easeOutQuint on the first 84%, so the board is past the page inside the
+// first second and the rest of the 6s is it settling flat off to the left.
+// Measured from screenshots of the real open sequence: fully clear by 900ms.
+// Page 1's clip starts here rather than at COVER_OPEN_MS — see openBook().
+const COVER_REVEAL_MS = 1100;
 const CLOSE_SETTLE_MS = 560;  // keep in sync with the bookSettle animation in styles.css
 const COVER_CLOSE_MS  = 2000; // Replay: cover swings shut (reverse open); sync with coverClose in styles.css
 let _openTimer = null;   // pending "cover finished opening" timer
+let _revealTimer = null; // pending "cover has cleared page 1 → start its clip" timer
 let _homeTimer = null;   // pending "cover finished closing → back to the cover" timer
 
 /* ---- Nav-control metrics probe -------------------------------------------
@@ -967,14 +974,14 @@ function primeVideo(i) {
   const v = leaf.querySelector("video.page-media");
   if (!v || v.dataset.primed) return;
   v.dataset.primed = "1";
-  // Flag the in-flight activation so refreshMedia's pause-every-other-video
-  // sweep leaves this one alone for the moment it takes to settle. That sweep
-  // runs on the very next line after primeVideo() and was pausing this element
-  // synchronously — the exact thing the note below warns against, which meant
-  // priming never actually activated the next page and it could land silent
-  // until tapped. settle() below still pauses and rewinds it, so nothing is
-  // left playing; it just happens a tick later, after the activation lands.
-  v.dataset.priming = "1";
+  // NB: refreshMedia's pause-every-other-video sweep runs on the very next line
+  // after primeVideo() and pauses this element synchronously, which does blunt
+  // the activation the note below describes. Letting the sweep skip it instead
+  // was tried and reverted: it leaves the next page's clip PLAYING off-screen
+  // (muted) until its promise settles, and a clip that accumulates time that
+  // way can be entered mid-stream. Silent-until-tapped is a smaller problem
+  // than a slide that does not start at 00:00, and playVideoNow already falls
+  // back to a muted play() if the sound-on one is refused.
   try {
     v.muted = true; v.preload = "auto";
     const p = v.play();                       // start within the gesture → element is "activated"
@@ -982,7 +989,6 @@ function primeVideo(i) {
     // the pending play(), so the element never actually gets activated and the
     // later sound-on play() can be refused (page lands silent until a tap).
     const settle = function () {
-      delete v.dataset.priming;
       if (flipped === i) return;              // became the on-screen page → leave it playing
       try { v.pause(); v.currentTime = 0; } catch (_) {}
     };
@@ -1056,11 +1062,6 @@ function refreshMedia() {
     if (i === idx) return;
     const v = leaf.querySelector("video.page-media");
     if (!v) return;
-    // Skip a video whose priming play() is still in flight (see primeVideo).
-    // Only ever the next page, only for a tick, and always muted — and its own
-    // settle() rewinds it. Note this checks the FLAG, not the index: on a
-    // BACKWARD turn idx+1 is the page we just left, which must be rewound.
-    if (v.dataset.priming) return;
     try { v.pause(); v.currentTime = 0; } catch (_) {}
   });
   // Show/hide the LBD game BEFORE starting the page video: leaving a game page
@@ -1304,8 +1305,27 @@ function runOpenSequence() {
   // exactly when the book has fully opened. Starting it here made the
   // voice-over audible seconds before the illustration was on screen.
   holdFirstFrame(0); primeVideo(1);
+  // START PAGE 1's CLIP AS SOON AS THE COVER CLEARS IT — not when the swing
+  // finishes. The cover's rotation is heavily front-loaded (easeOutQuint over
+  // the first 84% of the keyframes), so it has swung past the page inside the
+  // first second; the remaining ~5s is the board settling flat to the left,
+  // where it no longer covers anything. Starting the clip at COVER_OPEN_MS+50
+  // meant the reader watched a fully-revealed but frozen first page for over
+  // five seconds after tapping Start — QA: "the first page video is not
+  // playing". Verified by screenshotting the open sequence: the page is
+  // completely clear of the cover by 900ms.
+  //
+  // This still honours the reason the clip was held in the first place — its
+  // narration must not run before the illustration is on screen — because the
+  // illustration IS on screen by now.
+  clearTimeout(_revealTimer);
+  _revealTimer = setTimeout(function () {
+    refreshMedia();                       // arms + plays page 1 (see `arrived`)
+  }, COVER_REVEAL_MS);
   // Once the cover has FULLY opened, park it, lift the pages above it, hand over
-  // pointer events, and mark the book READY.
+  // pointer events, and mark the book READY. The refreshMedia() here is now the
+  // idempotent second call — `arrived` is already false, so it re-asserts state
+  // without restarting the clip that has been playing since COVER_REVEAL_MS.
   clearTimeout(_openTimer);
   _openTimer = setTimeout(function () {
     coverScene.classList.add("parked");
@@ -1402,6 +1422,7 @@ function resetToStart() {
 function closeBookToCover(afterReset) {
   ready = false;                               // block flips during the close
   clearTimeout(_openTimer);
+  clearTimeout(_revealTimer);                  // never start page 1's clip into a closing book
   clearTimeout(_homeTimer);
   clearTimeout(interactionWatchdog);           // no stale interaction timer across a close
   hideFlipHint(); clearTimeout(idleHintTimer); clearTimeout(nudgeHideTimer);
