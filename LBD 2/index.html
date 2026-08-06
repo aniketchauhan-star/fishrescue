@@ -958,8 +958,18 @@
   .win-next-btn svg{width:.9em;height:.9em;fill:#fff;display:block;
     filter:drop-shadow(0 2px 2px rgba(0,60,30,.4));}
   /* Pulsing glow lives on a pseudo-element whose OPACITY animates (composited)
-     — animating the button's own box-shadow repainted it every frame. */
-  .win-next-btn{position:relative;}
+     — animating the button's own box-shadow repainted it every frame.
+     NB: this block used to also carry `.win-next-btn{position:relative;}` so the
+     ::after had something to anchor to. It did not need it — the rule above is
+     already `position:absolute`, which is just as valid a containing block — and
+     because it came LATER it won the cascade and replaced that absolute
+     positioning. `right:5%; bottom:9%` then stopped meaning "sit at the
+     bottom-right of the stage" and started meaning "shift 5% left and 9% up from
+     wherever you land in normal flow", which put the button off the top-left
+     corner of the screen (measured: x=-2, y=-59 on a 1280x800 stage). The Next
+     button was being shown correctly the whole time — opacity 1, pointer-events
+     auto — just rendered outside the visible area, so the player could never
+     leave the game. Do not reintroduce a position declaration here. */
   .win-next-btn::after{
     content:'';position:absolute;inset:-2px;border-radius:999px;
     box-shadow:0 0 16px rgba(150,255,190,.95),
