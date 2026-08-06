@@ -386,6 +386,7 @@ const replayBtn   = document.getElementById("replayBtn");   // lives on the THE 
    ========================================================================== */
 const lbdStage = document.getElementById("lbdStage");
 const lbdFrame = document.getElementById("lbdFrame");
+const lbdCover = document.getElementById("lbdCover");
 let lbdFullscreen = false;   // is the overlay expanded to full screen right now?
 let lbdWasOn      = false;   // was the overlay showing on the previous refresh?
 let lbdExiting    = false;   // guard so "complete" only advances once
@@ -405,15 +406,45 @@ function ensureLbdLoaded() {
   lbdFrame.style.background = p.poster
     ? "#0a0f2d url('" + p.poster + "') center/cover no-repeat"
     : "#0a0f2d";
+  armLbdCover(p.poster);                // opaque title art over the iframe until it paints
   lbdFrameLoaded = false;               // "is THIS game's document up?" starts false
   lbdFrame.src = p.src;
   lbdFrame.dataset.loaded = "1";
+}
+/* ---- First-paint cover -------------------------------------------------------
+   Show the game's own title art over the iframe until the game says it has
+   painted, then cross-fade it away. See the markup comment on #lbdCover: the
+   frame cannot rasterize while it is hidden, so *something* has to cover the
+   moment it starts — otherwise the reader sees the game's unpainted document
+   (black body, then the bare sandy background colour) before the art lands.
+   That is the QA report: "the page uncurls to reveal an empty background
+   texture first, followed by an abrupt pop-in of the game logo and UI". */
+let lbdCoverTimer = null;
+function armLbdCover(poster) {
+  if (!lbdCover) return;
+  clearTimeout(lbdCoverTimer);
+  lbdCover.style.backgroundImage = poster ? "url('" + poster + "')" : "";
+  lbdCover.classList.remove("gone");    // opaque again for this visit
+}
+// Drop the cover. Called on the game's `lbd-painted`, and unconditionally by a
+// fallback timer so a game that never reports (older build, script error) still
+// becomes visible — a stuck cover would hide the whole game.
+function dropLbdCover() {
+  if (!lbdCover) return;
+  clearTimeout(lbdCoverTimer);
+  lbdCover.classList.add("gone");
 }
 // Unload the game so the NEXT visit starts fresh at the pre-LBD home screen.
 function resetLbd() {
   if (!lbdFrame) return;
   lbdFrameLoaded = false;
   lbdFrameVisibleArmed = false;   // next game must announce itself before we signal it
+  // Deliberately NOT re-arming #lbdCover here. We are called while the stage is
+  // fading out (300ms), and an opaque cover during that fade would be a dark
+  // sheet on the way OUT — the exit version of the bug it exists to prevent.
+  // about:blank is covered anyway: #lbdFrame keeps the inline poster background
+  // ensureLbdLoaded gave it. The cover is re-armed on the next visit, at the
+  // start of the turn, which is ~1150ms before the stage is shown again.
   lbdFrame.src = "about:blank";
   lbdFrame.dataset.loaded = "";
 }
@@ -493,15 +524,38 @@ function updateLbdOverlay() {
   // Begin the load as the turn starts. ensureLbdLoaded() is idempotent, and
   // resetLbd() below only runs once we are off an LBD page, so a load started
   // mid-turn is never torn down by the same turn that started it.
-  if (headingToLbd) ensureLbdLoaded();
+  //
+  // GEOMETRY FIRST, then the load. Giving the game a real page-rect viewport
+  // before its first byte arrives is what makes the head start actually worth
+  // anything: it was already loading during the turn, but into a 0×0 stage, so
+  // every bit of layout, art sizing, decode and raster still had to happen at
+  // real size in the same frame the stage was revealed. See `.lbd-stage.prewarm`
+  // in styles.css for the measurements.
+  if (headingToLbd) {
+    if (!lbdFullscreen) {
+      positionLbdStage();
+      lbdStage.classList.add("prewarm");   // renderable at final size, still opacity 0
+    }
+    ensureLbdLoaded();
+  }
   if (onLbd) {
     if (!lbdFullscreen) positionLbdStage();   // park over the page rect BEFORE revealing (no 0×0 flash)
     lbdStage.classList.add("visible");
+    lbdStage.classList.remove("prewarm");     // .visible owns visibility from here
     lbdStage.setAttribute("aria-hidden", "false");
     lbdWasOn = true;
     notifyLbdVisible();                   // releases the game's title voice-over
+    // The stage is on screen now, so the game can finally rasterize. #lbdCover is
+    // holding its title art over the top; it comes off on `lbd-painted`, or on
+    // this ceiling if the game never reports.
+    clearTimeout(lbdCoverTimer);
+    lbdCoverTimer = setTimeout(dropLbdCover, 2200);
   } else if (!lbdFullscreen) {           // never hide mid-game (we can't leave while fullscreen)
     lbdStage.classList.remove("visible");
+    // Mid-turn TOWARD the game lands here too — `onLbd` needs `!animating`, and
+    // the whole point of the prewarm is that it is armed during that turn. So it
+    // must survive this branch; only leaving LBD pages entirely clears it.
+    if (!headingToLbd) lbdStage.classList.remove("prewarm");
     lbdStage.setAttribute("aria-hidden", "true");
     if (lbdWasOn) {
       lbdWasOn = false;
@@ -545,6 +599,10 @@ window.addEventListener("message", function (e) {
   const d = e && e.data;
   if (!d) return;
   const canonical = d.source === "lbd";
+  if (canonical && d.type === "lbd-painted") {
+    dropLbdCover();                    // the game's art is really on screen → uncover it
+    return;
+  }
   if (canonical && d.type === "lbd-start") {
     armInteractionWatchdog();          // the child is playing → the load hatch is moot
     setLbdFullscreen(true);
@@ -1604,7 +1662,12 @@ function onViewportChange() {
   fitScale();
   // Re-park the LBD overlay over the (re-scaled) page — unless it's fullscreen,
   // where it already fills the viewport via CSS.
-  if (lbdStage && lbdStage.classList.contains("visible") && !lbdFullscreen) positionLbdStage();
+  // (Also while merely PREWARMED: the stage is sized but not yet shown, and a
+  // rotate/resize during the turn would otherwise leave the game laid out to the
+  // OLD rect — which is the stale-geometry version of the very pop-in the
+  // prewarm exists to prevent.)
+  if (lbdStage && !lbdFullscreen &&
+      (lbdStage.classList.contains("visible") || lbdStage.classList.contains("prewarm"))) positionLbdStage();
 }
 window.addEventListener("resize", onViewportChange);
 window.addEventListener("orientationchange", onViewportChange);
