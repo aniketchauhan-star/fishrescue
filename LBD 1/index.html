@@ -1,5 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<!-- `booting` is set here in the MARKUP, not by script, so it is in effect from
+     the very first style resolution — a class added by JS would land at least
+     one paint too late, and that one paint is the bug. It is dropped once the
+     title art has decoded (see the boot gate near startBtn.onclick). -->
+<html lang="en" class="booting">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -15,6 +19,35 @@
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600&family=Lalezar&family=Lilita+One&display=swap" rel="stylesheet">
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-tap-highlight-color: transparent; }
+
+  /* ---- BOOT GATE ------------------------------------------------------
+     Nothing paints until the title art has decoded.
+
+     Without this the document paints as soon as CSS is parsed, which means
+     the player sees `.game`'s sandy bg.webp and #startOverlay's sky->sand
+     gradient — a blank title screen — and then the logo and "Let's Go"
+     button pop in whenever their images finish decoding. Inside the
+     flipbook that is the reported bug: "the page uncurls to reveal an empty
+     background texture first, followed by an abrupt pop-in of the game logo
+     and UI elements."
+
+     While booting, html/body/.game are fully transparent, so an embedded
+     game shows the HOST's backdrop instead of a half-built title screen. The
+     host paints the same Bgm.webp, cover-fit, on the same 16:9 rect the
+     stage occupies, so when the gate lifts the real title replaces it with
+     no visible change. Standalone, the transparent document just shows the
+     browser's own background for the same brief moment.
+
+     opacity (not visibility/display) keeps layout intact — every measurement
+     the game makes during boot still returns real numbers — and it is what
+     lets the reveal be a cross-fade instead of a snap. The host backdrop
+     already shows the banner art, so across that fade the LOGO does not move
+     or change at all; only Gogo and the "Let's Go" button, which the backdrop
+     cannot contain, ease in. A deliberate 280ms fade reads as part of the
+     page turn; the same elements appearing in one frame read as a glitch. */
+  html.booting, html.booting body { background: transparent !important; }
+  html.booting .game { opacity: 0; pointer-events: none; }
+  .game { transition: opacity 280ms ease; }
   html, body {
     height: 100%;
     overflow: hidden;
@@ -137,11 +170,10 @@
   }
   .stream-lane {
     left: var(--box-w);
-    /* EXPLICIT width — the lanes are <object> (replaced) elements, so
-       `left + right: 0` does NOT stretch them: width would fall back to
-       each SVG's intrinsic ratio and the narrower assets (red/yellow/pink
-       are 1698px wide vs green's 1865px) would stop short of the right
-       edge, leaving a sand gap. object-fit: fill stretches the art. */
+    /* EXPLICIT width — the lanes are replaced elements, so `left + right: 0`
+       does NOT stretch them: width would fall back to each image's intrinsic
+       ratio and the narrower assets would stop short of the right edge,
+       leaving a sand gap. object-fit: fill stretches the art. */
     width: calc(100% - var(--box-w));
     object-position: center;
     /* While the destination column is away (ocean-intro), the streams extend to
@@ -184,6 +216,12 @@
     left: 0;
     width: var(--box-w);
   }
+  /* Box fill + the accent line at its right edge, straight from the retired
+     *-box.svg files (rect fill 0->97%, stroke 97%->100%). */
+  .green-box  { background: linear-gradient(90deg, #9FF6A9 0 97%, #00F55B 97% 100%); }
+  .red-box    { background: linear-gradient(90deg, #FFC5C5 0 97%, #FF4A4E 97% 100%); }
+  .yellow-box { background: linear-gradient(90deg, #F8FFC3 0 97%, #CAB300 97% 100%); }
+  .pink-box   { background: linear-gradient(90deg, #FDCEFD 0 97%, #E30AE9 97% 100%); }
 
   /* Vertical divider line sitting on top of both the box and the stream
      at the box's right edge. Use this when a discrete colored bar is
@@ -1207,9 +1245,14 @@
     will-change: opacity;
     animation: mergeBackdrop 3s ease both;
   }
+  /* Opaque by 120ms, not 330ms. startMainGame tears the tutorial down in the
+     same synchronous task that starts this animation, so until the sheet is
+     opaque the player is looking at a stage with the genie, speech bubble,
+     ocean and destination column already gone. Covering in ~2 frames closes
+     that window without making the sheet a hard cut. */
   @keyframes mergeBackdrop {
     0%   { opacity: 0; }
-    11%  { opacity: 1; }
+    4%   { opacity: 1; }
     70%  { opacity: 1; }
     100% { opacity: 0; }
   }
@@ -1225,7 +1268,14 @@
     aspect-ratio: 1;                 /* perfect circles regardless of width % */
     background: center / contain no-repeat;   /* the bubble SVG, set inline */
     opacity: 0;
-    will-change: transform, opacity;
+    /* NO will-change. A CSS animation of transform/opacity is composited by
+       Chrome anyway, for the duration of the animation — will-change bought
+       nothing except forcing all of these onto the GPU at once, for the
+       element's whole 3.2s lifetime, in the same frame the level is built.
+       Dozens of simultaneous full-scale layers is how an Android tablet ends
+       up discarding raster tiles, and a discarded tile paints the root
+       background, which is `body { background: #000 }`. That is the black
+       screen. */
     /* NB: no drop-shadow filter here — an animated filter on hundreds of layers
        re-rasterizes every frame and tanks the framerate. The bubble SVG already
        carries its own rim/highlight, so it reads fine without a CSS shadow. */
@@ -1324,7 +1374,7 @@
     animation: btnGlowBreathe 1.4s ease-in-out infinite;
   }
 
-  /* Hand-tap nudge — the HandNudge.svg art (white pointing hand + click ring)
+  /* Hand-tap nudge — the HandNudge art (white pointing hand + click ring)
      sits over the active button and gently floats/taps via handHover so it
      never looks static. The SVG already includes the tap ring, so no CSS
      ripple is needed. */
@@ -1336,9 +1386,13 @@
     /* Viewport-relative (not % of the small button) and large enough to clearly
        rest on the button. */
     width: clamp(120px, 13vw, 230px);
-    aspect-ratio: 309 / 230;     /* HandNudge.svg native ratio — no distortion */
+    aspect-ratio: 309 / 230;     /* HandNudge native ratio — no distortion */
     transform: translateX(-50%);
-    background: url('assets/HandNudge.svg') center / contain no-repeat;
+    /* WebP, not the old HandNudge.svg: that file was a 1200x1200 base64 PNG
+       inside an SVG wrapper, so drawing this ~230px hand decoded a 1.44M-pixel
+       bitmap (~5.7 MB in memory) and pushed it through the vector rasterizer.
+       It is on screen, animating, for most of the tutorial. */
+    background: url('assets/HandNudge.webp') center / contain no-repeat;
     animation: handHover 1.25s cubic-bezier(0.5, 0, 0.5, 1) infinite;
     z-index: 31;
     pointer-events: none;
@@ -1815,7 +1869,29 @@
     background: rgba(0, 0, 0, 0.5);
     transition: background 260ms ease;
   }
-  .wrong-overlay.hidden { display: none !important; }
+  /* Fade IN as well as out. `.hidden` used to be `display:none`, so removing it
+     jumped the element straight to a full 50%-black full-stage sheet: a
+     transition cannot run from `display:none`, and the first painted frame
+     already had the sheet at full strength. On a tablet that reads as the
+     screen going black. Same fix `.cinematic-dim` got above — keep the element
+     displayed and animate the background, so the dim eases in over 260ms.
+     Higher specificity than the global `.hidden { display:none !important }`,
+     so every existing classList.toggle('hidden') call site works unchanged. */
+  .wrong-overlay.hidden {
+    display: flex !important;
+    background: rgba(0, 0, 0, 0);
+  }
+  /* The card must not linger on stage while the sheet is transparent. Killing
+     the animation (rather than just setting opacity) is what actually hides it:
+     wrongPopIn is `forwards`, and an animation's fill beats a plain declaration
+     in the cascade. Dropping `.hidden` switches `animation` from none back to
+     wrongPopIn, which restarts it — so the card still pops in on every wrong
+     answer, exactly as it did when this was a display toggle. */
+  .wrong-overlay.hidden .wrong-panel {
+    animation: none;
+    opacity: 0;
+    transform: scale(0.86);
+  }
   /* Fade the dim sheet out in lockstep with the wrong-panel pop-out. */
   .wrong-overlay.fade-out { background: rgba(0, 0, 0, 0); }
   /* CSS card (was a baked-text PNG) so the "Oops!" line can type on live,
@@ -2185,17 +2261,18 @@
   <div class="stream-map" aria-hidden="true"></div>
 
   <div class="stream-lanes" aria-hidden="true">
-    <!-- Animated stream lanes. Loaded via <object> (not <img>) because an SVG
-         referenced by <img> renders frozen — its internal CSS wave/bubble
-         animation only runs when the SVG is a document/object/inline. -->
-    <!-- Lanes load as <img>, not <object>: their internal SVG animations were
-         removed for tablet perf, so a live SVG document per lane (4 separate
-         DOMs + style engines) bought nothing. An SVG-in-img rasterizes once
-         and is composited like any bitmap. -->
-    <img class="stream-lane green-stream"  src="assets/green.svg"  alt="" aria-hidden="true" />
-    <img class="stream-lane red-stream"    src="assets/red.svg"    alt="" aria-hidden="true" />
-    <img class="stream-lane yellow-stream" src="assets/yellow.svg" alt="" aria-hidden="true" />
-    <img class="stream-lane pink-stream"   src="assets/pink.svg"   alt="" aria-hidden="true" />
+    <!-- Lane art is WebP, not SVG. Each lane SVG was 22 gradient-filled paths
+         plus an embedded 150x317 base64 PNG (~86 KB each), and an SVG in an
+         <img> has to be re-rasterized through the whole vector pipeline on
+         every raster-scale change and every repaint of its region — four
+         full-stage-width layers' worth, on a tablet, while fish are swimming
+         over them. A WebP decodes to a bitmap once and every later repaint is
+         a blit. Rasterized at 1.5x the largest size the lane can occupy, so
+         there is no visible quality loss. -->
+    <img class="stream-lane green-stream"  src="assets/green-stream.webp"  alt="" aria-hidden="true" decoding="async" />
+    <img class="stream-lane red-stream"    src="assets/red-stream.webp"    alt="" aria-hidden="true" decoding="async" />
+    <img class="stream-lane yellow-stream" src="assets/yellow-stream.webp" alt="" aria-hidden="true" decoding="async" />
+    <img class="stream-lane pink-stream"   src="assets/pink-stream.webp"   alt="" aria-hidden="true" decoding="async" />
   </div>
 
   <div class="stream-bubbles" id="streamBubbles" aria-hidden="true"></div>
@@ -2210,10 +2287,13 @@
   <div class="fish-cluster" id="fishCluster" aria-hidden="true"></div>
 
   <div class="target-boxes" aria-hidden="true">
-    <img class="target-box green-box"  src="assets/green-box.svg"  alt="">
-    <img class="target-box red-box"    src="assets/red-box.svg"    alt="">
-    <img class="target-box yellow-box" src="assets/yellow-box.svg" alt="">
-    <img class="target-box pink-box"   src="assets/pink-box.svg"   alt="">
+    <!-- Plain divs, not <img>. Each box SVG was a filled rect plus a stroked
+         line at its right edge — a gradient paints exactly that with no image
+         decode, no raster cache entry and no network request. -->
+    <div class="target-box green-box"></div>
+    <div class="target-box red-box"></div>
+    <div class="target-box yellow-box"></div>
+    <div class="target-box pink-box"></div>
   </div>
 
   <div class="ponds" id="ponds"></div>
@@ -2322,23 +2402,23 @@
 <!-- Tutorial voice-over: one clip per narrated scene. Each is synced with
      its speech bubble's typewriter so the words appear in step with the
      spoken line (see TUTORIAL_VO / sceneTypeOpts). -->
-<audio id="voWelcome"      preload="auto" playsinline><source src="audios/vo-welcome.ogg"       type="audio/ogg"></audio>
-<audio id="voStreamGuide"  preload="auto" playsinline><source src="audios/vo-stream-guide.ogg"  type="audio/ogg"></audio>
-<audio id="voEachStream"   preload="auto" playsinline><source src="audios/vo-each-stream.ogg"   type="audio/ogg"></audio>
-<audio id="voLeadsToPond"  preload="auto" playsinline><source src="audios/vo-leads-to-pond.ogg" type="audio/ogg"></audio>
-<audio id="voReady"        preload="auto" playsinline><source src="audios/vo-ready.ogg"         type="audio/ogg"></audio>
-<audio id="voConfused"     preload="auto" playsinline><source src="audios/vo-confused.ogg"      type="audio/ogg"></audio>
-<audio id="voThinking"     preload="auto" playsinline><source src="audios/vo-thinking.ogg"      type="audio/ogg"></audio>
-<audio id="voUseButtons"   preload="auto" playsinline><source src="audios/vo-use-buttons.ogg"   type="audio/ogg"></audio>
-<audio id="voTapDown"      preload="auto" playsinline><source src="audios/vo-tap-down.ogg"      type="audio/ogg"></audio>
-<audio id="voTapUp"        preload="auto" playsinline><source src="audios/vo-tap-up.ogg"        type="audio/ogg"></audio>
-<audio id="voPinkCorrect"  preload="auto" playsinline><source src="audios/vo-pink-correct.ogg"  type="audio/ogg"></audio>
-<audio id="voGuideCorrect" preload="auto" playsinline><source src="audios/vo-guide-correct.ogg" type="audio/ogg"></audio>
+<audio id="voWelcome"      preload="none" playsinline><source src="audios/vo-welcome.ogg"       type="audio/ogg"></audio>
+<audio id="voStreamGuide"  preload="none" playsinline><source src="audios/vo-stream-guide.ogg"  type="audio/ogg"></audio>
+<audio id="voEachStream"   preload="none" playsinline><source src="audios/vo-each-stream.ogg"   type="audio/ogg"></audio>
+<audio id="voLeadsToPond"  preload="none" playsinline><source src="audios/vo-leads-to-pond.ogg" type="audio/ogg"></audio>
+<audio id="voReady"        preload="none" playsinline><source src="audios/vo-ready.ogg"         type="audio/ogg"></audio>
+<audio id="voConfused"     preload="none" playsinline><source src="audios/vo-confused.ogg"      type="audio/ogg"></audio>
+<audio id="voThinking"     preload="none" playsinline><source src="audios/vo-thinking.ogg"      type="audio/ogg"></audio>
+<audio id="voUseButtons"   preload="none" playsinline><source src="audios/vo-use-buttons.ogg"   type="audio/ogg"></audio>
+<audio id="voTapDown"      preload="none" playsinline><source src="audios/vo-tap-down.ogg"      type="audio/ogg"></audio>
+<audio id="voTapUp"        preload="none" playsinline><source src="audios/vo-tap-up.ogg"        type="audio/ogg"></audio>
+<audio id="voPinkCorrect"  preload="none" playsinline><source src="audios/vo-pink-correct.ogg"  type="audio/ogg"></audio>
+<audio id="voGuideCorrect" preload="none" playsinline><source src="audios/vo-guide-correct.ogg" type="audio/ogg"></audio>
 <!-- Gameplay feedback VO: wrong-stream "oops" popup + win-screen cheer. -->
-<audio id="voWrong"        preload="auto" playsinline><source src="audios/vo-wrong.ogg"         type="audio/ogg"></audio>
-<audio id="voWin"          preload="auto" playsinline><source src="audios/vo-win.ogg"           type="audio/ogg"></audio>
+<audio id="voWrong"        preload="none" playsinline><source src="audios/vo-wrong.ogg"         type="audio/ogg"></audio>
+<audio id="voWin"          preload="none" playsinline><source src="audios/vo-win.ogg"           type="audio/ogg"></audio>
 <!-- Title/banner narration: plays on the start (banner) screen. -->
-<audio id="voBanner"       preload="auto" playsinline><source src="audios/Title-%20THE%20FISH%20MIX-UP.ogg" type="audio/ogg"></audio>
+<audio id="voBanner"       preload="none" playsinline><source src="audios/Title-%20THE%20FISH%20MIX-UP.ogg" type="audio/ogg"></audio>
 
 <script>
 /* ===========================================================
@@ -3353,26 +3433,197 @@ function playYippee() { /* intentionally silent — replaced by recorded VO */ }
 const bgMusic = document.getElementById('bgMusic');
 const winMusic = document.getElementById('winMusic');
 
+/* ---------- Voice-over playback ----------
+   Narration used to be 15 <audio preload="auto"> elements, and the reported
+   "narration lags the speech bubble" was baked into that:
+
+     • 15 concurrent HTMLMediaElements means 15 Android media pipelines. The
+       platform's decoder pool is small; past it, elements get torn down and
+       silently re-created on demand, which is a slow path.
+     • primeTutorialVO() called play() on 14 of them inside the single start
+       tap, all contending for that pool, immediately before the welcome line.
+     • HTMLMediaElement.play() is a main-thread request that has to spin the
+       pipeline up. When the main thread is already busy building a scene —
+       exactly when a VO fires — the first sample lands late and variably.
+
+   Web Audio has none of those properties. Each clip is decoded once into an
+   AudioBuffer, and start() is scheduled on the audio thread: it is sample
+   accurate and completely immune to main-thread jank. That is the actual fix
+   for the lag; it also deletes 15 media pipelines from the tablet's budget.
+
+   VoClip exposes the slice of the HTMLMediaElement API this file already uses
+   (play/pause, currentTime, duration, paused, ended, volume, muted, and
+   add/removeEventListener for play/pause/ended), so every call site is
+   unchanged. If Web Audio is unavailable or the codec will not decode —
+   Safari cannot decodeAudioData Ogg Vorbis — the clip transparently falls
+   back to driving its original <audio> element.
+
+   Music is deliberately NOT ported: the two loops are minutes long, and an
+   AudioBuffer is uncompressed float32, so decoding them would cost hundreds
+   of MB. Streaming is the right call for those; they keep their elements. */
+const VO_AC = (function () {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  try { return new AC(); } catch (_) { return null; }
+})();
+
+function VoClip(el) {
+  this.el = el;                  // kept for the fallback path
+  this.buffer = null;            // non-null => Web Audio path is live
+  this.volume = 1;
+  this.muted = false;
+  this._node = null;
+  this._gain = null;
+  this._startedAtCtx = 0;        // VO_AC.currentTime when the node started
+  this._offset = 0;              // resume position, seconds
+  this._playing = false;
+  this._ended = true;
+  this._stopping = false;        // distinguishes our stop() from a natural end
+  this._lis = { play: [], pause: [], ended: [] };
+  const source = el && el.querySelector('source');
+  this._url = (source && source.getAttribute('src')) || (el && el.getAttribute('src')) || '';
+  this._elWired = false;
+}
+VoClip.prototype._emit = function (type) {
+  const list = this._lis[type];
+  if (list) for (let i = 0; i < list.length; i++) { try { list[i].call(this); } catch (_) {} }
+};
+VoClip.prototype.addEventListener = function (type, fn) {
+  if (!this._lis[type]) this._lis[type] = [];
+  this._lis[type].push(fn);
+  this._wireElement();
+};
+VoClip.prototype.removeEventListener = function (type, fn) {
+  const list = this._lis[type];
+  if (!list) return;
+  const i = list.indexOf(fn);
+  if (i >= 0) list.splice(i, 1);
+};
+/* In fallback mode the <audio> element is the thing actually playing, so
+   forward its events into the same emitter the Web Audio path uses. Wired
+   once, lazily, so listeners registered before/after decoding both work. */
+VoClip.prototype._wireElement = function () {
+  if (this._elWired || !this.el) return;
+  this._elWired = true;
+  ['play', 'pause', 'ended'].forEach(type => {
+    this.el.addEventListener(type, () => { if (!this.buffer) this._emit(type); });
+  });
+};
+/* Fetch + decode. Failure is not an error: the clip just stays on the
+   element path. */
+VoClip.prototype.load = function () {
+  if (!VO_AC || this.buffer || this._loading || !this._url) return this._loading || Promise.resolve();
+  this._loading = fetch(this._url)
+    .then(r => (r.ok ? r.arrayBuffer() : Promise.reject(new Error('http ' + r.status))))
+    .then(buf => VO_AC.decodeAudioData(buf))
+    .then(decoded => {
+      // From here the element is never played. It is preload="none", so it
+      // holds no pipeline and no buffer; leaving it in the DOM costs nothing
+      // and keeps the fallback path intact if anything ever re-enters it.
+      this.buffer = decoded;
+      if (this.el) { try { this.el.pause(); } catch (_) {} }
+    })
+    .catch(() => { /* stay on the <audio> fallback */ });
+  return this._loading;
+};
+Object.defineProperty(VoClip.prototype, 'duration', {
+  get: function () { return this.buffer ? this.buffer.duration : (this.el ? this.el.duration : NaN); }
+});
+Object.defineProperty(VoClip.prototype, 'paused', {
+  get: function () { return this.buffer ? !this._playing : (this.el ? this.el.paused : true); }
+});
+Object.defineProperty(VoClip.prototype, 'ended', {
+  get: function () { return this.buffer ? this._ended : (this.el ? this.el.ended : true); }
+});
+Object.defineProperty(VoClip.prototype, 'currentTime', {
+  get: function () {
+    if (!this.buffer) return this.el ? this.el.currentTime : 0;
+    if (!this._playing) return this._offset;
+    return Math.min(this.buffer.duration, this._offset + (VO_AC.currentTime - this._startedAtCtx));
+  },
+  set: function (v) {
+    if (!this.buffer) { if (this.el) { try { this.el.currentTime = v; } catch (_) {} } return; }
+    const wasPlaying = this._playing;
+    if (wasPlaying) this._stop();
+    this._offset = Math.max(0, Math.min(this.buffer.duration, v || 0));
+    if (wasPlaying) this.play();
+  }
+});
+VoClip.prototype._stop = function () {
+  if (!this._node) return;
+  this._offset = this.currentTime;
+  this._stopping = true;
+  try { this._node.stop(); } catch (_) {}
+  try { this._node.disconnect(); } catch (_) {}
+  this._node = null;
+  this._playing = false;
+  this._stopping = false;
+};
+VoClip.prototype.play = function () {
+  if (!this.buffer) {
+    if (!this.el) return Promise.resolve();
+    // Not decoded (yet or ever) — drive the element and keep trying to decode.
+    this.load();
+    try { const p = this.el.play(); return (p && p.catch) ? p : Promise.resolve(); }
+    catch (_) { return Promise.reject(new Error('play failed')); }
+  }
+  if (VO_AC.state === 'suspended') VO_AC.resume().catch(() => {});
+  this._stop();
+  if (this._offset >= this.buffer.duration) this._offset = 0;
+  if (!this._gain) { this._gain = VO_AC.createGain(); this._gain.connect(VO_AC.destination); }
+  this._gain.gain.value = this.muted ? 0 : this.volume;
+  const node = VO_AC.createBufferSource();
+  node.buffer = this.buffer;
+  node.connect(this._gain);
+  node.onended = () => {
+    if (this._stopping || this._node !== node) return;   // our own stop(), not a natural end
+    this._node = null;
+    this._playing = false;
+    this._ended = true;
+    this._offset = 0;
+    this._emit('ended');
+  };
+  this._node = node;
+  this._startedAtCtx = VO_AC.currentTime;
+  this._playing = true;
+  this._ended = false;
+  node.start(0, this._offset);
+  this._emit('play');
+  return Promise.resolve();
+};
+VoClip.prototype.pause = function () {
+  if (!this.buffer) { if (this.el) { try { this.el.pause(); } catch (_) {} } return; }
+  if (!this._playing) return;
+  this._stop();
+  this._emit('pause');
+};
+
 /* ---------- Tutorial voice-over (synced narration) ----------
    Spoken lines that play alongside a tutorial speech bubble. The bubble's
    typewriter pace and the scene's hold are derived from the VO's real
    duration (see showAuto), so the words land with the voice. */
 const TUTORIAL_VO = {
-  welcome:      document.getElementById('voWelcome'),
-  streamGuide:  document.getElementById('voStreamGuide'),
-  eachStream:   document.getElementById('voEachStream'),
-  leadsToPond:  document.getElementById('voLeadsToPond'),
-  ready:        document.getElementById('voReady'),
-  confused:     document.getElementById('voConfused'),
-  thinking:     document.getElementById('voThinking'),
-  useButtons:   document.getElementById('voUseButtons'),
-  tapDown:      document.getElementById('voTapDown'),
-  tapUp:        document.getElementById('voTapUp'),
-  pinkCorrect:  document.getElementById('voPinkCorrect'),
-  guideCorrect: document.getElementById('voGuideCorrect'),
-  wrong:        document.getElementById('voWrong'),
-  win:          document.getElementById('voWin')
+  welcome:      new VoClip(document.getElementById('voWelcome')),
+  streamGuide:  new VoClip(document.getElementById('voStreamGuide')),
+  eachStream:   new VoClip(document.getElementById('voEachStream')),
+  leadsToPond:  new VoClip(document.getElementById('voLeadsToPond')),
+  ready:        new VoClip(document.getElementById('voReady')),
+  confused:     new VoClip(document.getElementById('voConfused')),
+  thinking:     new VoClip(document.getElementById('voThinking')),
+  useButtons:   new VoClip(document.getElementById('voUseButtons')),
+  tapDown:      new VoClip(document.getElementById('voTapDown')),
+  tapUp:        new VoClip(document.getElementById('voTapUp')),
+  pinkCorrect:  new VoClip(document.getElementById('voPinkCorrect')),
+  guideCorrect: new VoClip(document.getElementById('voGuideCorrect')),
+  wrong:        new VoClip(document.getElementById('voWrong')),
+  win:          new VoClip(document.getElementById('voWin'))
 };
+const VO_BANNER = new VoClip(document.getElementById('voBanner'));
+/* Decode every line up front. These are 18-46 KB Ogg clips the flipbook has
+   already warmed into the HTTP cache, decodeAudioData runs off the main
+   thread, and the first line is needed the moment the player taps start. */
+Object.values(TUTORIAL_VO).forEach(c => c.load());
+VO_BANNER.load();
 // Fallback durations (ms) used only if the browser hasn't decoded the
 // audio metadata yet (duration is NaN before the file finishes loading).
 // Measured from the source files.
@@ -3438,6 +3689,7 @@ function playTutorialVO(name) {
   try {
     el.muted = false;
     el.volume = 1;
+    if (el.el) { try { el.el.muted = false; el.el.volume = 1; } catch (_) {} }
     // Only rewind when actually needed (replaying a clip): a seek right
     // before play() adds real startup latency to Android's media pipeline,
     // and on first play the element is already at 0.
@@ -3448,23 +3700,33 @@ function playTutorialVO(name) {
     if (p && p.catch) p.catch(() => { /* autoplay still locked — typewriter runs solo */ });
   } catch (_) { /* audio unavailable */ }
 }
-// Unlock the VO elements inside a direct user gesture (the start tap), so
-// the later, await-separated play() calls aren't blocked by the browser's
-// autoplay policy. Plays each muted for a beat, then resets.
+// Unlock narration inside a direct user gesture (the start tap), so the later,
+// await-separated play() calls aren't blocked by the autoplay policy.
+//
+// For a decoded clip this is just resuming the AudioContext — one call, no
+// playback. It replaces the old 14-way muted play()/pause() storm, which put
+// every media pipeline on the device into a state transition on the same tap
+// that starts the music and roughly 3s before the first spoken line. That
+// contention was a direct contributor to the reported narration lag.
+// Only clips still on the <audio> fallback need the old muted-play unlock.
 function primeTutorialVO() {
+  if (VO_AC && VO_AC.state === 'suspended') VO_AC.resume().catch(() => {});
   Object.keys(TUTORIAL_VO).forEach(name => {
-    const el = TUTORIAL_VO[name];
-    if (!el) return;
+    const clip = TUTORIAL_VO[name];
+    if (!clip || clip.buffer || !clip.el) return;   // Web Audio path needs no unlock
     try {
-      el.muted = true;
-      const p = el.play();
+      clip.muted = true;
+      clip.el.muted = true;
+      const p = clip.play();
       const reset = () => {
         /* Never reset a line the game has since started for real — a slow
            prime promise otherwise pauses/rewinds the live narration. */
-        if (el === _activeTutorialVO) { try { el.muted = false; } catch (_) {} return; }
-        try { el.pause(); el.currentTime = 0; el.muted = false; } catch (_) {}
+        if (clip === _activeTutorialVO) { clip.muted = false; try { clip.el.muted = false; } catch (_) {} return; }
+        try { clip.pause(); clip.currentTime = 0; } catch (_) {}
+        clip.muted = false;
+        try { clip.el.muted = false; } catch (_) {}
       };
-      if (p && p.then) p.then(reset).catch(() => { el.muted = false; });
+      if (p && p.then) p.then(reset).catch(() => { clip.muted = false; try { clip.el.muted = false; } catch (_) {} });
       else reset();
     } catch (_) { /* audio unavailable */ }
   });
@@ -3584,7 +3846,7 @@ function attachVoDucking(el) {
 // Every narration element ducks the music while it speaks: tutorial lines,
 // the wrong/win feedback VO (both live in TUTORIAL_VO) and the title line.
 Object.values(TUTORIAL_VO).forEach(attachVoDucking);
-attachVoDucking(document.getElementById('voBanner'));
+attachVoDucking(VO_BANNER);
 
 // Pause music when tab is hidden; resume the correct track when it returns.
 document.addEventListener('visibilitychange', () => {
@@ -5612,12 +5874,16 @@ function playWaterBubbleTransition() {
   // 55k-iteration sampler froze the main thread for hundreds of ms right at the
   // tutorial→game handoff — that WAS the momentary black screen on tablets. The
   // opaque .merge-backdrop guarantees full cover regardless of bubble count.
-  // Trimmed again (170 → 110) after QA still saw black flashes at this handoff
-  // on low-end Android: the transition runs in the same frames startMainGame
-  // tears down the tutorial and builds the level, so every layer counts.
-  const TARGET = 110;
+  // Trimmed 460 → 170 → 110, and now to 48. Each bubble is a GPU layer up to 12%
+  // of stage width, allocated in the same frame startMainGame tears down the
+  // tutorial and builds the level; when the tablet cannot fit that many raster
+  // tiles it drops some, and a dropped tile paints `body`'s black. Dropping
+  // will-change on .merge-bubble (see CSS) plus this count keeps the peak layer
+  // budget inside what a low-end Android GPU will actually hold. The backdrop is
+  // opaque, so coverage is unaffected — this is decoration over a solid sheet.
+  const TARGET = 48;
   let attempts = 0;
-  while (placed.length < TARGET && attempts++ < 9000) {
+  while (placed.length < TARGET && attempts++ < 2500) {
     // Place big bubbles first, then progressively much smaller ones so the little
     // bubbles drop into the gaps the big ones leave. The max size shrinks almost
     // all the way to rMin by the end, so the final run is fine gap-filler bubbles.
@@ -6527,6 +6793,46 @@ window.addEventListener('resize', () => {
   buildWaterWaveBands();
 });
 
+/* ---------- Boot gate ----------
+   Hold the document invisible (see `html.booting` in the CSS) until the two
+   images that MAKE the title screen — the banner art and the "Let's Go"
+   button — are decoded and ready to paint in the same frame as everything
+   else. Revealing before that is what produced the blank-background-then-
+   pop-in the QA video shows.
+
+   decode() (not load) is the right signal: `load` only means the bytes
+   arrived, and the decode of a 1672x940 WebP is itself a chunk of main-thread
+   work that would otherwise land on the first paint. Both files are already
+   in the HTTP cache here — the flipbook preloads them and warms them into the
+   subframe partition — so this resolves fast.
+
+   The gate ALWAYS lifts: any decode failure, a missing element, or a slow
+   device all fall through to the timeout. A game that boots invisible would
+   be far worse than one that pops in. */
+(function bootGate() {
+  const html = document.documentElement;
+  let lifted = false;
+  const lift = () => {
+    if (lifted) return;
+    lifted = true;
+    html.classList.remove('booting');
+  };
+  const ready = (img) => {
+    if (!img) return Promise.resolve();
+    if (img.decode) return img.decode().catch(() => {});
+    if (img.complete) return Promise.resolve();
+    return new Promise(r => {
+      img.addEventListener('load', r, { once: true });
+      img.addEventListener('error', r, { once: true });
+    });
+  };
+  // Everything the title screen is made of: the banner art, Gogo, and the
+  // "Let's Go" button. Waiting on all three means they arrive together.
+  const parts = ['startBanner', 'startGenie', 'startLetsGo'].map(id => document.getElementById(id));
+  Promise.all(parts.map(ready)).then(lift);
+  setTimeout(lift, 2500);   // hard ceiling — never leave the game invisible
+})();
+
 /* ---------- Banner (title) screen voice-over ----------
    Plays the title narration (audios/Title- THE FISH MIX-UP.ogg) on the start
    screen AUTOMATICALLY, ~0.5s after load — never on a stray tap. Caveat:
@@ -6535,7 +6841,7 @@ window.addEventListener('resize', () => {
    where it's blocked it simply stays silent instead of hijacking the first tap.
    The "Let's Go" tap stops it so the title line never overlaps the tutorial's
    welcome narration. */
-const voBanner = document.getElementById('voBanner');
+const voBanner = VO_BANNER;   // VoClip — Web Audio when decoded, <audio> otherwise
 let bannerVoEnded = false;
 if (voBanner) voBanner.addEventListener('ended', () => { bannerVoEnded = true; });
 
@@ -6545,12 +6851,37 @@ function tryPlayBannerVO() {
   try {
     voBanner.muted = false;
     voBanner.volume = 1;
+    if (voBanner.el) { try { voBanner.el.muted = false; voBanner.el.volume = 1; } catch (_) {} }
     const p = voBanner.play();
     if (p && p.catch) p.catch(() => { /* autoplay blocked — Let's Go will play it */ });
   } catch (_) { /* audio unavailable */ }
 }
-// Auto-play the title line ~0.5s after the page loads (no tap required).
-setTimeout(tryPlayBannerVO, 500);
+/* WHEN the title line plays depends on whether we are embedded.
+
+   Standalone: ~0.5s after load, as before — loading the page IS arriving at it.
+
+   Inside the flipbook: the host now starts loading this document as the page
+   BEGINS to turn, so it can be fully booted while the page is still visibly
+   uncurling. A fixed timer would narrate over the turn. Instead the host posts
+   `lbd-visible` once the book has actually landed on this page, and that is
+   what releases the line. The fallback timer covers a host that never posts
+   (an older flipbook build); it is well clear of the 1150ms page turn. */
+const EMBEDDED = window.parent !== window;
+let bannerVoReleased = false;
+function releaseBannerVO() {
+  if (bannerVoReleased) return;
+  bannerVoReleased = true;
+  tryPlayBannerVO();
+}
+if (!EMBEDDED) {
+  setTimeout(releaseBannerVO, 500);
+} else {
+  window.addEventListener('message', (e) => {
+    const d = e && e.data;
+    if (d && d.source === 'lbd-host' && d.type === 'lbd-visible') releaseBannerVO();
+  });
+  setTimeout(releaseBannerVO, 3000);   // host never spoke up — don't lose the line
+}
 
 /* ---- Title-screen render gate ----------------------------------------
    `.title-active` (see the CSS next to #startOverlay) keeps the invisible
@@ -6561,18 +6892,17 @@ function revealScene() {
   game.classList.remove('title-active');
 }
 
-/* Chrome will not instantiate an <object>'s document while that object is
-   display:none, so the four lane SVGs (~1.5 MB each) would otherwise only
-   begin downloading at the instant we reveal them. Warm the HTTP cache
-   during the title screen instead — a plain fetch costs network but zero
-   rendering, so the title still holds 60fps and the lanes paint immediately
-   on reveal. Deferred to idle after load so it never competes with the
-   title art (Bgm.webp) for bandwidth. Inside the flipbook these are already
-   warmed by its preload manifest; this covers standalone use. */
+/* `.game.title-active .stream-lanes` is display:none, so the four lane images
+   download with the document but are never DECODED until the frame that
+   reveals them — four full-stage-width bitmaps decoded in the same frame the
+   tutorial starts. img.decode() does that work now, on the title screen, off
+   the critical path; by reveal time they are already in the decoded-image
+   cache and painting them is a blit. Runs at idle so it never competes with
+   the title art (Bgm.webp). Selector matches [src] because these are <img>
+   elements now, not the <object> documents this used to warm. */
 function prewarmStreamLanes() {
-  document.querySelectorAll('.stream-lane[data]').forEach(o => {
-    const url = o.getAttribute('data');
-    if (url) fetch(url).catch(() => { /* reveal will just load it normally */ });
+  document.querySelectorAll('img.stream-lane[src]').forEach(img => {
+    if (img.decode) img.decode().catch(() => { /* reveal will just decode it normally */ });
   });
 }
 (function scheduleLanePrewarm() {
