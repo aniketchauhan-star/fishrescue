@@ -2,8 +2,15 @@
 <!-- `booting` is set here in the MARKUP, not by script, so it is in effect from
      the very first style resolution — a class added by JS would land at least
      one paint too late, and that one paint is the bug. It is dropped once the
-     title art has decoded (see the boot gate near startBtn.onclick). -->
-<html lang="en" class="booting">
+     title art has decoded (see the boot gate near startBtn.onclick).
+
+     `title-hold` is in the markup for the same reason. It parks Gogo's idle
+     float at frame 0 so this title screen is pixel-identical to the still the
+     flipbook shows while the page turns (assets/title-card.webp, a render of
+     this very screen). Without it the float would already be ~25% through its
+     cycle by the time the book hands over — 14px and 1.5deg out — and Gogo
+     would visibly nudge as the hand-over cross-fades. Dropped at hand-over. -->
+<html lang="en" class="booting title-hold">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -1655,7 +1662,15 @@
     position: absolute;
     left: 66.5%;
     top: 66%;
-    width: min(26%, 420px);
+    /* Purely proportional — NO px clamp. This screen is also baked to
+       assets/title-card.webp (the still the flipbook shows while the page turns),
+       and a baked still can only match the live screen if every measurement here
+       scales with the stage. `min(26%, 420px)` did not: the 420px arm binds once
+       the stage is wider than ~1615px, so the button was 26% of the stage on a
+       small one and less on a large one, and the still and the live game
+       disagreed — the button visibly jumped at hand-over. The stage is itself
+       capped at 1920px, so 26% is bounded anyway. */
+    width: 26%;
     transform: translateX(-50%);
     border: 0;
     background: transparent;
@@ -1702,10 +1717,21 @@
   /* NOTE: name must stay unique — a separate @keyframes genieFloat exists
      for the final-screen genie (translateX-centered); sharing the name
      would let that later definition override this one. */
+  /* Frame 0 is the NEUTRAL pose (no px offset, no rotation), with the drift
+     swinging either side of it. Same motion, same period as before — but the
+     held pose is now `translateY(-50%)`, which means the same thing at every
+     stage size. It used to start at `-14px / -1.5deg`, and a px offset is not
+     proportional: the baked title-card.webp still and the live screen held Gogo
+     at measurably different heights, so he stepped as the book handed over. */
   @keyframes startGenieFloat {
-    0%, 100% { transform: translateY(calc(-50% - 14px)) rotate(-1.5deg); }
-    50%      { transform: translateY(calc(-50% + 14px)) rotate(1.5deg); }
+    0%, 100% { transform: translateY(-50%) rotate(0deg); }
+    25%      { transform: translateY(calc(-50% - 14px)) rotate(-1.5deg); }
+    75%      { transform: translateY(calc(-50% + 14px)) rotate(1.5deg); }
   }
+  /* Held at frame 0 until the book has handed over — see `title-hold` on <html>.
+     play-state (not `animation: none`) so the clock simply has not started yet:
+     dropping the class resumes from 0, which is exactly where the poster is. */
+  html.title-hold .start-genie { animation-play-state: paused; }
   @media (prefers-reduced-motion: reduce) {
     .start-letsgo-btn:hover .start-letsgo { animation: none; }
     .start-genie { animation: none; }
@@ -6837,6 +6863,21 @@ window.addEventListener('resize', () => {
   Promise.all(parts.map(ready)).then(lift);
   setTimeout(lift, 2500);   // hard ceiling — never leave the game invisible
 
+  /* Let Gogo start floating. Standalone that is simply "once we are visible".
+     Embedded it is deferred to the hand-over below, so the first live frame
+     matches the still the book was showing. Always runs — a title screen with a
+     frozen character would be a worse bug than the one this prevents. */
+  // `?poster=1` keeps the hold on forever so tools/gen-title-card.mjs can shoot
+  // the title screen at frame 0 with plain `chrome --headless --screenshot`,
+  // no debugger protocol needed. Inert in normal use.
+  const POSTER_MODE = /[?&]poster=1(?:&|$)/.test(location.search);
+  const releaseTitleAnim = () => {
+    if (POSTER_MODE) return;
+    document.documentElement.classList.remove('title-hold');
+  };
+  if (window.parent === window) Promise.all(parts.map(ready)).then(releaseTitleAnim);
+  setTimeout(releaseTitleAnim, 3000);   // ceiling, incl. a host that never reports
+
   /* ---- "I am painted" report (embedded only) ----
      Decoding is not the same as being ON SCREEN. A browser lays out a hidden
      iframe but never RASTERIZES it, and the host begins loading this document as
@@ -6859,6 +6900,9 @@ window.addEventListener('resize', () => {
       if (!d || d.source !== 'lbd-host' || d.type !== 'lbd-visible') return;
       window.removeEventListener('message', onVisible);
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(function () {
+        // Unfreeze Gogo in the same breath as telling the host to uncover us, so
+        // the float starts from the exact pose the poster was holding.
+        releaseTitleAnim();
         try { window.parent.postMessage({ source: 'lbd', type: 'lbd-painted' }, '*'); } catch (_) {}
       }, 220)));
     });
