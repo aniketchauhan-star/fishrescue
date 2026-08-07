@@ -49,17 +49,33 @@ const pages = [
   { type: "video", src: "assets/page-06.webm" },  // 6
   // Fish Mix-Up game — after page 6. Its title screen shows INSIDE the page;
   // tapping the game's Play expands it to fullscreen; auto-advances when done.
-  // Poster = the game's own TITLE CARD art (not the bare sandy bg texture):
-  // the leaf face and the iframe backdrop both show it, so the page-turn
-  // uncurls straight onto what looks like the loaded title screen and the
-  // real game paints over it pixel-aligned (its .start-banner is the same
-  // cover-fit Bgm.webp). QA: "blank sandy page texture before the title".
-  { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/Bgm.webp" },
+  //
+  // POSTER = the game's WHOLE title screen (title-card.webp), not the bare
+  // banner art. This one image is what the leaf paints while the page uncurls,
+  // what backs the iframe, and what #lbdCover holds over the game until it has
+  // painted — so all three show the same finished picture.
+  //
+  // It used to be the game's Bgm.webp, which is the banner ALONE: Gogo and
+  // "Let's Go" are separate elements inside the game, so they could not exist
+  // until the live document painted, which cannot happen before the turn ends
+  // (a browser never rasterizes a hidden iframe). The page therefore uncurled
+  // onto a title with no character and no button, and they appeared ~0.5s later
+  // — QA: "reveals an empty background texture first, followed by an abrupt
+  // pop-in of the game logo and UI elements", against an expected behaviour of
+  // "the complete title graphic AND UI controls as the page uncurls".
+  //
+  // title-card.webp is a 1920x1080 (exactly 16:9, so it maps 1:1 onto the leaf
+  // under object-fit:cover) render of the game's OWN start screen, produced by
+  // tools/gen-title-card.mjs. Rendering the game rather than compositing the
+  // pieces by hand is what keeps it from drifting out of sync with the layout.
+  // Regenerate it after ANY change to a title screen.
+  { type: "lbd", src: "LBD%201/index.html", poster: "LBD%201/assets/title-card.webp" },
   { type: "video", src: "assets/page-07.webm" },  // 7
   { type: "video", src: "assets/page-08.webm" },  // 8
   // LBD 2 game — after page 8. Title screen INSIDE the page; "Let's Go" expands
   // it to fullscreen; auto-advances when finished; replays fresh when you return.
-  { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/Bgm.webp" },
+  // Same full-title-screen poster as LBD 1 above — see that note.
+  { type: "lbd", src: "LBD%202/index.html", poster: "LBD%202/assets/title-card.webp" },
   { type: "video", src: "assets/page-09.webm" },  // 9
   { type: "video", src: "assets/page-10.webm" },  // 10
   { type: "end" },                                // THE END page (cream) + Replay
