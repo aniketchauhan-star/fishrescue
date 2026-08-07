@@ -2,8 +2,14 @@
 <!-- `booting` is set here in the MARKUP, not by script, so it is in effect from
      the very first style resolution — a class added by JS would land at least
      one paint too late, and that one paint is the bug. Dropped once the title
-     art has decoded (see the boot gate at the end of the script). -->
-<html lang="en" class="booting">
+     art has decoded (see the boot gate at the end of the script).
+
+     `title-hold` is in the markup for the same reason. It parks Gogo's float and
+     the button's breathe at frame 0, so this screen is pixel-identical to the
+     still the flipbook shows while the page turns (assets/title-card.webp, a
+     render of this very screen). Otherwise both would already be part-way
+     through their cycles at hand-over and would visibly shift. -->
+<html lang="en" class="booting title-hold">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
@@ -930,6 +936,11 @@
     0%,100%{transform:scale(1);}
     50%{transform:scale(1.035);}
   }
+  /* Held at frame 0 until the book has handed over — see `title-hold` on <html>.
+     play-state (not `animation:none`) so the clock simply has not started yet:
+     dropping the class resumes from 0, which is exactly where the poster is. */
+  html.title-hold .start-genie,
+  html.title-hold .lets-go-btn img{animation-play-state:paused;}
   /* (letsGoGlow / letsGoPulse removed — the glow is now the STATIC drop-shadow
      list on .lets-go-btn img and the pulse is letsGoBreathe's transform. An
      animated filter re-rasterized the button every frame on tablets.) */
@@ -2937,12 +2948,28 @@ if (EMBEDDED) {
     if (el.complete) return Promise.resolve();
     return new Promise(r => { el.addEventListener('load', r, {once:true}); el.addEventListener('error', r, {once:true}); });
   };
-  Promise.all([
+  const decoded = Promise.all([
     viaImg('assets/Bgm.webp'),                                   // .start-banner background
     viaEl(document.querySelector('#screen-start .start-genie')),
     viaEl(document.querySelector('#letsGoBtn img')),
-  ]).then(lift);
+  ]);
+  decoded.then(lift);
   setTimeout(lift, 2500);   // hard ceiling — never leave the game invisible
+
+  /* Start Gogo's float and the button's breathe. Standalone that is just "once
+     we are visible"; embedded it waits for the hand-over below so the first live
+     frame matches the still the book was showing. Always runs — a frozen title
+     screen would be a worse bug than the one this prevents. */
+  // `?poster=1` keeps the hold on forever so tools/gen-title-card.mjs can shoot
+  // the title screen at frame 0 with plain `chrome --headless --screenshot`,
+  // no debugger protocol needed. Inert in normal use.
+  const POSTER_MODE = /[?&]poster=1(?:&|$)/.test(location.search);
+  const releaseTitleAnim = () => {
+    if (POSTER_MODE) return;
+    document.documentElement.classList.remove('title-hold');
+  };
+  if (window.parent === window) decoded.then(releaseTitleAnim);
+  setTimeout(releaseTitleAnim, 3000);   // ceiling, incl. a host that never reports
 
   /* ---- "I am painted" report (embedded only) ----
      Decoding is not being ON SCREEN: a hidden iframe is laid out but never
@@ -2960,6 +2987,9 @@ if (EMBEDDED) {
       if (!d || d.source !== 'lbd-host' || d.type !== 'lbd-visible') return;
       window.removeEventListener('message', onVisible);
       requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(function () {
+        // Unfreeze in the same breath as telling the host to uncover us, so the
+        // idle animations start from the exact pose the poster was holding.
+        releaseTitleAnim();
         try { window.parent.postMessage({ source: 'lbd', type: 'lbd-painted' }, '*'); } catch (_) {}
       }, 220)));
     });
